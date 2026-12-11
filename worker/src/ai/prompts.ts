@@ -6,6 +6,7 @@ export type IngestPromptInput = {
   exhibitId: string;
   userId: string;
   description: string;       // child-typed reflection (the `response` field)
+  labelText?: string;        // OCR of the museum's wall label, when the app captured one
   capturedAt: string;        // ISO
   imageHint?: string;        // path/filename, in case it carries info
   language?: string;         // default "en"
@@ -78,6 +79,18 @@ ${(input.existingEntities ?? []).map((e) => `--- ${e.kind}/${e.slug} (${e.title}
 `
     : "";
 
+  // The wall label is the museum's own wording — the most reliable source
+  // of names, dates, makers and materials we will ever get for this object.
+  const labelBlock = input.labelText && input.labelText.trim()
+    ? `
+- museum wall label, read by OCR (may contain small recognition errors; treat
+  it as the authoritative source for the object's name, date, maker, material
+  and accession number, and prefer it over the reflection where they differ):
+"""
+${truncate(input.labelText.trim(), 3000)}
+"""`
+    : "";
+
   const user = `Source for exhibit ${input.exhibitId}:
 
 - captured_at: ${input.capturedAt}
@@ -85,7 +98,7 @@ ${(input.existingEntities ?? []).map((e) => `--- ${e.kind}/${e.slug} (${e.title}
 - child's typed reflection:
 """
 ${input.description || "(the child did not type anything)"}
-"""${existingBlock}
+"""${labelBlock}${existingBlock}
 
 Now produce the JSON envelope per the schema.`;
 

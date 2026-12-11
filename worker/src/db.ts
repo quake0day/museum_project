@@ -12,6 +12,10 @@ export type InteractionRow = {
   title_zh?: string | null;
   child_summary_zh?: string | null;
   tags?: Array<{ path: string; title: string; title_zh: string | null; kind: string }>;
+  // v1.2+: capture metadata from the iOS app (migration 0009)
+  label_text?: string | null;
+  museum_qid?: string | null;
+  lang?: string | null;
 };
 
 export type Stats = {
@@ -188,11 +192,26 @@ export async function saveInteractionRow(
   row: InteractionRow,
   userId: string,
 ): Promise<void> {
+  // Upsert rather than INSERT OR REPLACE: a re-sync of the same capture must
+  // not wipe the analysis columns, but changed text does need a fresh ingest.
   await db
     .prepare(
-      "INSERT OR REPLACE INTO interactions (id, response, image, date, user_id) VALUES (?1, ?2, ?3, ?4, ?5)",
+      `INSERT INTO interactions (id, response, image, date, user_id, label_text, museum_qid, lang)
+       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+       ON CONFLICT(id) DO UPDATE SET
+         analysis_status = CASE
+           WHEN interactions.response IS NOT excluded.response
+             OR interactions.label_text IS NOT excluded.label_text THEN 'pending'
+           ELSE interactions.analysis_status END,
+         response = excluded.response,
+         image = excluded.image,
+         date = excluded.date,
+         label_text = excluded.label_text,
+         museum_qid = excluded.museum_qid,
+         lang = excluded.lang`,
     )
-    .bind(row.id, row.response, row.image, row.date, userId)
+    .bind(row.id, row.response, row.image, row.date, userId,
+          row.label_text ?? null, row.museum_qid ?? null, row.lang ?? null)
     .run();
 }
 
@@ -201,7 +220,7 @@ export async function getInteractionById(
   id: string,
 ): Promise<(InteractionRow & { user_id: string }) | null> {
   const row = await db
-    .prepare("SELECT id, response, image, date, user_id FROM interactions WHERE id = ?1")
+    .prepare("SELECT id, response, image, date, user_id, label_text, museum_qid, lang FROM interactions WHERE id = ?1")
     .bind(id)
     .first<InteractionRow & { user_id: string }>();
   return row ?? null;
@@ -255,6 +274,10 @@ export type UserRow = {
   locked_until: string | null;
   recovery_token_hash: string | null;
   recovery_expires_at: string | null;
+  // migration 0009
+  session_epoch: number;
+  is_public: number;
+  display_name: string | null;
 };
 
 /** Get the user row, creating an empty stub if missing. Stubs let
@@ -364,21 +387,6 @@ export async function clearPendingPin(db: D1Database, userId: string): Promise<v
             pending_pin_hash = NULL,
             pending_token_hash = NULL,
             pending_expires_at = NULL,
-            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      WHERE user_id = ?1`,
-  ).bind(userId).run();
-}
-
-/** Remove an active PIN (disabling it). Email stays bound for recovery. */
-export async function clearActivePin(db: D1Database, userId: string): Promise<void> {
-  await db.prepare(
-    `UPDATE users
-        SET pin_hash = NULL,
-            pin_salt = NULL,
-            pin_iterations = NULL,
-            pin_set_at = NULL,
-            failed_attempts = 0,
-            locked_until = NULL,
             updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')
       WHERE user_id = ?1`,
   ).bind(userId).run();

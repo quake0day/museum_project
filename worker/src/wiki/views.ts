@@ -5,6 +5,7 @@
 export type TimelinePoint = {
   id: string;
   title: string;
+  title_zh?: string | null;
   approx_year: number;
   primary_domain: string | null;
   child_summary: string | null;
@@ -13,6 +14,7 @@ export type TimelinePoint = {
 export type MapPoint = {
   id: string;
   title: string;
+  title_zh?: string | null;
   lat: number;
   lon: number;
   primary_domain: string | null;
@@ -27,7 +29,8 @@ export async function getTimelinePoints(
   const res = await db
     .prepare(
       `SELECT i.id, i.approx_year, i.primary_domain, i.child_summary,
-              COALESCE(wp.title, 'Exhibit ' || i.id) AS title
+              COALESCE(wp.title, 'Exhibit ' || i.id) AS title,
+              json_extract(wp.frontmatter_json, '$.title_zh') AS title_zh
          FROM interactions i
          LEFT JOIN wiki_pages wp
            ON wp.user_id = i.user_id AND wp.path = 'exhibits/' || i.id
@@ -49,7 +52,8 @@ export async function getMapPoints(
     .prepare(
       `SELECT i.id, i.origin_lat AS lat, i.origin_lon AS lon,
               i.primary_domain, i.child_summary,
-              COALESCE(wp.title, 'Exhibit ' || i.id) AS title
+              COALESCE(wp.title, 'Exhibit ' || i.id) AS title,
+              json_extract(wp.frontmatter_json, '$.title_zh') AS title_zh
          FROM interactions i
          LEFT JOIN wiki_pages wp
            ON wp.user_id = i.user_id AND wp.path = 'exhibits/' || i.id

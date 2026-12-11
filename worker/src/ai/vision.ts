@@ -9,9 +9,12 @@
 // OpenAI models stay client-side on iOS (user's own API key) — they never
 // hit this module.
 
+import Anthropic from "@anthropic-ai/sdk";
+
 export type VisionEnv = {
   AI?: any;                       // CF Workers AI binding
   ANTHROPIC_API_KEY?: string;
+  ANTHROPIC_BASE_URL?: string;    // optional: route through an API gateway (e.g. Cloudflare AI Gateway)
   GEMINI_API_KEY?: string;
 };
 
@@ -184,14 +187,9 @@ function extractCfText(res: any): string {
 
 async function callAnthropic(env: VisionEnv, input: VisionInput, mediaType: string): Promise<string> {
   if (!env.ANTHROPIC_API_KEY) throw new Error("ANTHROPIC_API_KEY not configured");
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    headers: {
-      "x-api-key": env.ANTHROPIC_API_KEY,
-      "anthropic-version": "2023-06-01",
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
+  const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, ...(env.ANTHROPIC_BASE_URL ? { baseURL: env.ANTHROPIC_BASE_URL } : {}) });
+  try {
+    const message = await client.messages.create({
       model: input.model,
       max_tokens: input.maxTokens ?? 2000,
       messages: [
@@ -200,31 +198,30 @@ async function callAnthropic(env: VisionEnv, input: VisionInput, mediaType: stri
           content: [
             {
               type: "image",
-              source: { type: "base64", media_type: mediaType, data: input.imageBase64 },
+              source: { type: "base64", media_type: mediaType as Anthropic.Base64ImageSource["media_type"], data: input.imageBase64 },
             },
             { type: "text", text: input.prompt },
           ],
         },
       ],
-    }),
-  });
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    throw new Error(`Anthropic ${res.status}: ${body.slice(0, 300)}`);
+    });
+    return message.content.map((b) => (b.type === "text" ? b.text : "")).join("");
+  } catch (e) {
+    if (e instanceof Anthropic.RateLimitError) throw new Error("Anthropic is rate limiting requests; try again shortly");
+    if (e instanceof Anthropic.APIError) throw new Error(`Anthropic ${e.status}: ${e.message.slice(0, 300)}`);
+    throw e;
   }
-  const json = (await res.json()) as { content?: Array<{ type: string; text?: string }> };
-  const block = (json.content || []).find((b) => b.type === "text");
-  return block?.text ?? "";
 }
 
 // ─── Google Gemini ───
 
 async function callGemini(env: VisionEnv, input: VisionInput, mediaType: string): Promise<string> {
   if (!env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY not configured");
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(input.model)}:generateContent?key=${env.GEMINI_API_KEY}`;
+  // The key goes in a header: a key in the URL ends up in request logs.
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(input.model)}:generateContent`;
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-goog-api-key": env.GEMINI_API_KEY },
     body: JSON.stringify({
       contents: [
         {

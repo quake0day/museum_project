@@ -26,61 +26,76 @@
     applyTheme(e.matches ? 'dark' : 'light');
   });
 
-  // ───────────── Language toggle ─────────────
-  // Cycles EN → 简 (zh-CN) → 繁 (zh-TW) → EN. Navigates to the same page
-  // under the new language prefix (/cn or /tw, or no prefix for en) so the
-  // URL itself reflects the choice. Cookie is set server-side as a side
-  // effect of visiting the prefixed URL, so anonymous bookmarks still
-  // persist the lang.
-  const LANG_CYCLE = { 'en': 'zh-CN', 'zh-CN': 'zh-TW', 'zh-TW': 'en' };
-  const LANG_PREFIX = { 'en': '', 'zh-CN': '/cn', 'zh-TW': '/tw' };
-  const PREFIX_RE = /^\/(cn|tw|en)(?=\/|$)/;
-  const langBtn = document.querySelector('[data-lang-toggle]');
-  if (langBtn) {
-    langBtn.addEventListener('click', () => {
-      const cur = document.documentElement.getAttribute('lang') || 'en';
-      const next = LANG_CYCLE[cur] || 'zh-CN';
-      // Compute the prefixed version of the current URL
-      const path = location.pathname.replace(PREFIX_RE, '') || '/';
-      const newPath = (LANG_PREFIX[next] || '') + (path === '/' ? '/' : path);
-      location.assign(newPath + location.search + location.hash);
-    });
+  // ───────────── Language menu ─────────────
+  // The server renders each language as a link to its URL segment
+  // (/en/, /cn/, /tw/, /es/). Point those links at the page being read so
+  // switching language keeps the visitor's place. Visiting a segment URL
+  // sets the language cookie server-side.
+  const SEGMENT_RE = /^\/(cn|tw|en|es)(?=\/|$)/;
+  const barePath = location.pathname.replace(SEGMENT_RE, '') || '/';
+  document.querySelectorAll('[data-lang-link]').forEach((a) => {
+    a.setAttribute('href', '/' + a.getAttribute('data-lang-link') + barePath + location.search + location.hash);
+  });
+
+  // ───────────── Dropdown menus ─────────────
+  // <details data-menu> opens natively; close it on outside click, on Esc,
+  // and when another menu opens.
+  const menus = Array.from(document.querySelectorAll('details[data-menu]'));
+  const closeMenus = (except) => menus.forEach((m) => { if (m !== except) m.removeAttribute('open'); });
+  menus.forEach((m) => m.addEventListener('toggle', () => { if (m.open) closeMenus(m); }));
+  document.addEventListener('click', (e) => {
+    if (!(e.target.closest && e.target.closest('details[data-menu]'))) closeMenus(null);
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const open = menus.find((m) => m.open);
+    if (open) { open.removeAttribute('open'); open.querySelector('summary')?.focus(); }
+  });
+
+  // ───────────── Greeting by the reader's own clock ─────────────
+  // The server can't know the visitor's time zone, so it renders a neutral
+  // greeting plus one hidden variant per time of day; show the right one.
+  const greet = document.querySelector('[data-greeting]');
+  if (greet) {
+    const h = new Date().getHours();
+    const slot = h < 5 ? 'night' : h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
+    const pick = greet.querySelector('[data-greeting-slot="' + slot + '"]');
+    if (pick) {
+      greet.querySelectorAll('[data-greeting-slot]').forEach((el) => { el.hidden = el !== pick; });
+    }
   }
 
-  // ───────────── User pill ─────────────
-  // Layout renders the pill server-side when the route already knows the
-  // user; otherwise it leaves a slot for us to fill on page load.
-  const userPillSlot = document.querySelector('.user-pill-slot[data-user-pill]');
-  if (userPillSlot) {
-    fetch('/api/me', { credentials: 'same-origin' })
-      .then((r) => r.ok ? r.json() : null)
-      .then((d) => {
-        if (!d) return;
-        if (d.signedIn && d.user) {
-          userPillSlot.outerHTML = `
-            <form method="POST" action="/logout" class="user-pill" data-user-pill>
-              <span class="user-pill-name">@${escapeText(d.user)}</span>
-              <button type="submit" class="user-pill-out" aria-label="Sign out">↩</button>
-            </form>`;
-        } else {
-          // Honor the current /cn or /tw URL prefix so anonymous "Sign in"
-          // also lands on the prefixed login page.
-          const m = location.pathname.match(/^\/(cn|tw|en)(?=\/|$)/);
-          const prefix = m ? '/' + m[1] : '';
-          userPillSlot.outerHTML =
-            `<a class="user-pill user-pill-anon" href="${prefix}/login" data-user-pill>` +
-              `<span data-lang="en">Sign in</span>` +
-              `<span data-lang="zh-CN">登录</span>` +
-              `<span data-lang="zh-TW">登入</span>` +
-            `</a>`;
-        }
-      })
-      .catch(() => {});
-  }
-  function escapeText(s) {
-    return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({
-      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-    })[c]);
+  // ───────────── Traditional Chinese content ─────────────
+  // Wiki content is written in Simplified Chinese. For readers who chose
+  // 繁體中文, convert it in the browser with OpenCC (phrase-aware, Taiwan
+  // wording). Loaded only for them, after the page has rendered.
+  // [data-convert-zh] marks script-built areas (timeline cards) that hold
+  // Chinese text without being a hide-able language block.
+  const ZH_BLOCKS = '[data-lang="zh"], [data-convert-zh]';
+  if (root.getAttribute('lang') === 'zh-TW' && document.querySelector(ZH_BLOCKS)) {
+    const convert = () => {
+      const s = document.createElement('script');
+      s.src = '/static/vendor/opencc-cn2t.js';
+      s.async = true;
+      s.onload = () => {
+        try {
+          const toTW = window.OpenCC.Converter({ from: 'cn', to: 'twp' });
+          document.querySelectorAll(ZH_BLOCKS).forEach((block) => {
+            const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+            const nodes = [];
+            while (walker.nextNode()) nodes.push(walker.currentNode);
+            nodes.forEach((n) => {
+              if (!/[㐀-鿿]/.test(n.nodeValue)) return;
+              const out = toTW(n.nodeValue);
+              if (out !== n.nodeValue) n.nodeValue = out;
+            });
+            block.setAttribute('lang', 'zh-TW');
+          });
+        } catch (_) { /* leave Simplified text in place */ }
+      };
+      document.head.appendChild(s);
+    };
+    (window.requestIdleCallback || ((fn) => setTimeout(fn, 200)))(convert);
   }
 
   // ───────────── Lightbox ─────────────

@@ -1,3 +1,30 @@
+/* ─────────────────────────── Fonts ───────────────────────────
+   Self-hosted (see scripts/vendor.mjs) so pages render the same where
+   Google Fonts is slow or blocked. Latin only: Chinese text uses the
+   reader's system fonts via the stacks below.
+─────────────────────────────────────────────────────────────────────── */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/static/fonts/inter-latin.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Fraunces';
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/static/fonts/fraunces-latin.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Fraunces';
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url('/static/fonts/fraunces-latin-italic.woff2') format('woff2');
+}
+
 /* ─────────────────────────── Design tokens ───────────────────────────
    Warm Museum Palette: parchment background, museum navy primary,
    discovery amber accent, with five domain colors used as the page-
@@ -101,7 +128,7 @@ html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 
 body {
   margin: 0;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'PingFang SC', 'PingFang TC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif;
   font-size: 16px;
   line-height: 1.6;
   color: var(--ink);
@@ -113,7 +140,7 @@ body {
 }
 
 h1, h2, h3, h4, h5 {
-  font-family: 'Fraunces', 'Playfair Display', Georgia, serif;
+  font-family: 'Fraunces', 'Playfair Display', Georgia, 'Songti SC', 'Songti TC', 'Noto Serif CJK SC', 'Source Han Serif SC', STSong, SimSun, serif;
   font-weight: 600;
   letter-spacing: -0.01em;
   line-height: 1.15;
@@ -337,6 +364,51 @@ img { max-width: 100%; height: auto; display: block; }
 }
 .nav a.active:hover { color: var(--primary); background: var(--primary-soft); }
 
+/* Dropdown menus (Explore, language, mobile "More"). Built on <details> so
+   they open without JavaScript; main.js closes them on outside click/Esc. */
+[data-menu] { position: relative; }
+[data-menu] > summary { list-style: none; cursor: pointer; user-select: none; }
+[data-menu] > summary::-webkit-details-marker { display: none; }
+.menu-list {
+  position: absolute;
+  top: calc(100% + 0.4rem);
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 11rem;
+  margin: 0;
+  padding: 0.4rem;
+  list-style: none;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-md);
+  z-index: 60;
+}
+.menu-list a {
+  display: block;
+  padding: 0.55rem 0.8rem;
+  border-radius: var(--radius-sm);
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.menu-list a:hover { background: var(--bg-soft); color: var(--ink); }
+.menu-list a.active, .menu-list a[aria-current="true"] { background: var(--primary-soft); color: var(--primary); }
+
+.nav-menu > summary {
+  padding: 0.5rem 0.9rem;
+  border-radius: 999px;
+  font-size: 0.92rem;
+  font-weight: 500;
+  color: var(--ink-soft);
+}
+.nav-menu > summary::after { content: "▾"; margin-left: 0.3rem; font-size: 0.75em; opacity: 0.7; }
+.nav-menu > summary:hover, .nav-menu[open] > summary { background: var(--bg-soft); color: var(--ink); }
+.nav-menu > summary.active { background: var(--primary-soft); color: var(--primary); }
+
+.header-tools { display: flex; align-items: center; gap: 0.5rem; }
+
 .nav-icon {
   display: inline-flex;
   align-items: center;
@@ -382,13 +454,21 @@ img { max-width: 100%; height: auto; display: block; }
   transition: background .15s;
 }
 .user-pill-out:hover { background: rgba(255, 255, 255, 0.55); }
-.user-pill-anon {
-  background: transparent;
-  border: 1px solid var(--border-strong);
-  color: var(--ink-soft);
-  padding: .25rem .85rem;
+.user-pill-form { display: inline-flex; margin: 0; }
+.user-pill-name { color: var(--primary-ink); max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-pill-signin {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 .9rem;
+  border-radius: 999px;
+  background: var(--primary);
+  color: #fff;
+  font-size: .85rem;
+  font-weight: 600;
+  white-space: nowrap;
 }
-.user-pill-anon:hover { border-color: var(--primary); color: var(--primary); }
+.user-pill-signin:hover { background: var(--primary-ink); color: #fff; }
 
 /* Language toggle in the header. */
 .lang-toggle {
@@ -396,8 +476,9 @@ img { max-width: 100%; height: auto; display: block; }
   align-items: center;
   justify-content: center;
   height: 32px;
+  gap: .35rem;
   min-width: 44px;
-  padding: 0 .65rem;
+  padding: 0 .7rem;
   border-radius: 999px;
   background: transparent;
   border: 1px solid var(--border-strong);
@@ -408,21 +489,29 @@ img { max-width: 100%; height: auto; display: block; }
   font-family: inherit;
   transition: background .15s, color .15s, border-color .15s;
 }
-.lang-toggle:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.lang-toggle:hover, .lang-menu[open] > .lang-toggle { border-color: var(--primary); color: var(--primary); background: var(--primary-soft); }
+.lang-toggle svg { width: 15px; height: 15px; flex: none; }
+.lang-menu .menu-list { left: auto; right: 0; transform: none; }
 
-/* Tri-lingual visibility — hides UI labels and content blocks whose
-   data-lang doesn't match the active <html lang>.
-   - UI labels emit three spans (data-lang="en"/"zh-CN"/"zh-TW")
-   - Content cards/pages emit a generic data-lang="en" or "zh"; ZH content
-     stays visible under both Chinese variants because the language detector
-     can't reliably distinguish CN vs TW. */
+/* Language visibility — hides text whose data-lang doesn't match the
+   active <html lang>. The server already strips most of it (localizeHtml in
+   i18n.ts); this covers blocks it leaves alone, like wiki bodies.
+   - UI labels: data-lang="en" | "zh-CN" | "zh-TW" | "es"
+   - Content:   data-lang="en" | "zh". ZH shows under both Chinese variants;
+     EN also shows under Spanish, which has no content of its own yet. */
 html[lang="en"] [data-lang="zh"],
 html[lang="en"] [data-lang="zh-CN"],
 html[lang="en"] [data-lang="zh-TW"],
+html[lang="en"] [data-lang="es"],
 html[lang="zh-CN"] [data-lang="en"],
 html[lang="zh-CN"] [data-lang="zh-TW"],
+html[lang="zh-CN"] [data-lang="es"],
 html[lang="zh-TW"] [data-lang="en"],
-html[lang="zh-TW"] [data-lang="zh-CN"] {
+html[lang="zh-TW"] [data-lang="zh-CN"],
+html[lang="zh-TW"] [data-lang="es"],
+html[lang="es"] [data-lang="zh"],
+html[lang="es"] [data-lang="zh-CN"],
+html[lang="es"] [data-lang="zh-TW"] {
   display: none !important;
 }
 
@@ -985,7 +1074,21 @@ html[lang="zh-TW"] [data-lang="zh-CN"] {
   to { opacity: 1; transform: translateY(0); }
 }
 
+/* ─────────────────────────── Mobile tab bar ───────────────────────────
+   On phones the header nav gives way to a thumb-reachable bar: four
+   destinations plus "More" for everything else.
+─────────────────────────────────────────────────────────────────────── */
+
+.tabbar { display: none; }
+
 /* ─────────────────────────── Responsive ─────────────────────────── */
+
+@media (max-width: 1020px) {
+  .brand-text small { display: none; }
+  .nav a, .nav-menu > summary { padding: 0.5rem 0.65rem; }
+  .lang-current { display: none; }
+  .lang-toggle { min-width: 40px; padding: 0 .6rem; }
+}
 
 @media (max-width: 860px) {
   .hero-grid { grid-template-columns: 1fr; }
@@ -996,11 +1099,59 @@ html[lang="zh-TW"] [data-lang="zh-CN"] {
   .endpoints li { grid-template-columns: 64px 1fr; gap: 0.9rem; padding: 1rem 1.1rem; }
 }
 
-@media (max-width: 560px) {
+@media (max-width: 760px) {
   .nav { display: none; }
-  .header-inner { gap: 0.75rem; }
+  .header-inner { gap: 0.5rem; padding: 0.6rem 0; }
+  .header-tools { gap: 0.35rem; }
+  .header-tools .nav-icon { display: none; }      /* search lives under "More" */
+  .user-pill-name { max-width: 6rem; }
   .hero-ctas { flex-direction: column; align-items: stretch; }
   .hero-ctas .btn { justify-content: center; }
-  .grid { grid-template-columns: 1fr; gap: 1rem; }
   .hero-stats { grid-template-columns: 1fr 1fr; }
+
+  body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); }
+  .site-footer { margin-top: 2.5rem; }
+
+  .tabbar {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 50;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    padding: 0.3rem 0.25rem calc(0.3rem + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--bg-elev) 94%, transparent);
+    backdrop-filter: saturate(160%) blur(14px);
+    -webkit-backdrop-filter: saturate(160%) blur(14px);
+    border-top: 1px solid var(--border);
+  }
+  .tabbar > a, .tabbar-more > summary {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 0.15rem;
+    min-height: 52px;                 /* comfortable touch target */
+    padding: 0.25rem 0.15rem;
+    border-radius: 12px;
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 1.1;
+    color: var(--ink-muted);
+    text-align: center;
+  }
+  .tabbar svg { width: 22px; height: 22px; }
+  .tabbar > a.active, .tabbar-more > summary.active, .tabbar-more[open] > summary { color: var(--primary); background: var(--primary-soft); }
+  .tabbar-more .menu-list {
+    top: auto;
+    bottom: calc(100% + 0.6rem);
+    left: auto;
+    right: 0.25rem;
+    transform: none;
+    min-width: 13rem;
+  }
+  .tabbar-more .menu-list a { padding: 0.8rem 0.9rem; font-size: 1rem; }
+}
+
+@media (max-width: 560px) {
+  .grid { grid-template-columns: 1fr; gap: 1rem; }
 }

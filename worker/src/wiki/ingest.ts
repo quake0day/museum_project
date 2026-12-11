@@ -11,11 +11,13 @@ import { buildIngestPrompt, INGEST_ANALYSIS_VERSION } from "../ai/prompts";
 import { appendWikiLog, getWikiPage, listWikiPages } from "./db";
 import { writePage } from "./write_page";
 import { parseFrontmatter } from "./util";
+import { loadRedirects, rewriteWikiLinks } from "../wikidata/link";
 
 export type IngestInput = {
   exhibitId: string;
   userId: string;
   description: string;
+  labelText?: string;
   capturedAt: string;
   imageHint?: string;
   existingEntities?: Array<{ kind: string; slug: string; title: string; body: string }>;
@@ -141,11 +143,22 @@ async function ingestExhibitInner(
 
   // 3. write the wiki page
   const pagePath = `exhibits/${input.exhibitId}`;
-  const bodyMd = ensureMarkdownEnvelope(
+  // Pages merged as duplicates (same Wikidata item) leave a redirect behind.
+  // The model may still reach for the old slug: point its links, and any
+  // entity page it wrote, at the surviving page so the duplicate stays gone.
+  const redirects = await loadRedirects(db, input.userId);
+  const followRedirects = (md: string): string => {
+    let out = md.replace(/\{user\}/g, input.userId);
+    for (const [from, to] of redirects) {
+      if (out.includes(from)) out = rewriteWikiLinks(out, input.userId, from, to);
+    }
+    return out;
+  };
+  const bodyMd = followRedirects(ensureMarkdownEnvelope(
     envelope.exhibit_page.body,
     envelope.exhibit_page.title,
     fm,
-  );
+  ));
   await writePage(db, {
     userId: input.userId,
     path: pagePath,
@@ -165,15 +178,19 @@ async function ingestExhibitInner(
   let entityPagesUnchanged = 0;     // existing path, body_hash matched
   const entities = envelope.entity_pages ?? [];
   for (const e of entities) {
-    const epPath = `${entityPathPrefix(e.kind)}/${e.slug}`;
+    const ownPath = `${entityPathPrefix(e.kind)}/${e.slug}`;
+    const epPath = redirects.get(ownPath) ?? ownPath;
     const existing = await getWikiPage(db, input.userId, epPath);
+    // A page that absorbed a duplicate keeps its own text; the model was
+    // writing for the old slug and would overwrite the better-linked page.
+    if (existing && epPath !== ownPath) { entityPagesUnchanged++; continue; }
     try {
       const res = await writePage(db, {
         userId: input.userId,
         path: epPath,
         kind: e.kind,
         title: e.title,
-        body: e.body,
+        body: redirects.size ? followRedirects(e.body) : e.body,
         sourceCount: existing ? existing.source_count + 1 : 1,
         lastIngestAt: new Date().toISOString(),
       });

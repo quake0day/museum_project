@@ -36,14 +36,19 @@ browser ◀── HTML/CSS/JS ── Worker ◀──── D1 SELECT ───�
                             └────── R2.get → /media/* ──▶
 ```
 
-The iOS POST contract was preserved byte-for-byte from the original Go +
-Gin backend, so the app code didn't change when the server moved to the edge.
+The upload body is the one the original Go + Gin backend took. Since v1.2
+uploads must be signed in (a name and a 6-digit PIN), wiki pages are checked
+against Wikidata and show what Wikipedia says, and the app can download a
+museum's facts ahead of a visit — see [worker/README.md](worker/README.md).
 
 ## API
 
 | Method | Path | Purpose |
 |---|---|---|
-| `POST` | `/api/interactions/list` | iOS submission — JSON array of `{id, response, image, date}` |
+| `POST` | `/api/login`, `/api/signup` | Name + PIN → session token |
+| `POST` | `/api/interactions/list` | iOS submission (signed in) — JSON array of `{id, response, image, date}` |
+| `POST` | `/api/analyze/stream` | Explain a photo, streamed as server-sent events |
+| `GET`  | `/api/packs/search`, `/nearby`, `/<QID>` | Offline museum packs built from Wikidata and Wikipedia |
 | `GET`  | `/api/interactions/list?page=&q=` | Paginated JSON with optional text search |
 | `GET`  | `/api/stats` | `{ total, today, week, latest_at }` |
 | `GET`  | `/api/health` | Liveness probe |

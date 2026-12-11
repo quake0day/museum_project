@@ -13,6 +13,11 @@ AI_MODEL_CHAT = "deepseek-chat"
 AI_DAILY_CALL_CAP = "5000"
 ANALYSIS_VERSION = "1"
 DEFAULT_USER_ID = "demo"
+# Optional — see README "Configuration".
+# WIKIDATA_LINKING = "off"            # stop matching wiki pages to Wikidata
+# WIKIDATA_BATCH_SIZE = "4"           # pages matched per minute
+# ANALYZE_DEFAULT_MODEL = "claude-haiku-4-5"
+# WIKIMEDIA_USER_AGENT is better set as a secret: it names how to reach you.
 
 # bundle the wiki schema doc as a string import in src/ai/prompts.ts
 [[rules]]

@@ -14,6 +14,8 @@ export type WikiPageRow = {
   last_ingest_at: string | null;
   created_at: string;
   updated_at: string;
+  qid?: string | null;              // Wikidata item this page is about
+  qid_checked_at?: string | null;
 };
 
 export type WikiLogRow = {

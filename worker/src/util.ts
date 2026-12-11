@@ -72,9 +72,11 @@ export function formatDateBilingual(iso: string | null | undefined): string {
   const en    = d.toLocaleString("en-US",  opts);
   const zh_CN = d.toLocaleString("zh-CN",  opts);
   const zh_TW = d.toLocaleString("zh-TW",  opts);
+  const es    = d.toLocaleString("es",     opts);
   return `<span data-lang="en">${en}</span>` +
          `<span data-lang="zh-CN">${zh_CN}</span>` +
-         `<span data-lang="zh-TW">${zh_TW}</span>`;
+         `<span data-lang="zh-TW">${zh_TW}</span>` +
+         `<span data-lang="es">${es}</span>`;
 }
 
 export function truncate(s: string, n: number): string {
@@ -170,25 +172,35 @@ export function detectLang(s: string | null | undefined): LangTag {
   return "mixed";
 }
 
-// ─── user identity (name-only login) ───
+// ─── user identity ───
 //
-// Slugify a free-text name into a stable user_id. Lowercase ASCII letters,
-// digits, and hyphens; max 32 chars. "Si Chen" → "si-chen", "Chen" → "chen".
+// Slugify a free-text name into a stable user_id: lowercase letters and
+// digits of any script, joined by hyphens, max 32 chars.
+// "Si Chen" → "si-chen", "Chen" → "chen", "小明" → "小明".
 export function slugifyUserName(s: string): string | null {
   if (typeof s !== "string") return null;
   const slug = s
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")       // strip Latin diacritics: é → e
+    .normalize("NFC")                      // recompose Hangul etc.
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, "-")
     .replace(/^-+|-+$/g, "")
-    .slice(0, 32);
+    .slice(0, 32)
+    .replace(/-+$/g, "");
   return slug.length >= 1 && slug.length <= 32 ? slug : null;
 }
 
-// Sign/verify a user cookie. Format: `<user_id>.<exp>.<sig>` with the
-// signature over `user:<user_id>:<exp>` so swapping the user_id invalidates
-// the token.
+/** True when `s` is already in canonical slug form. */
+export function isUserSlug(s: string): boolean {
+  return typeof s === "string" && s.length > 0 && slugifyUserName(s) === s;
+}
+
+// Sign/verify a session token. Format: `<encoded user_id>.<exp>.<sig>` with
+// the signature over `user:<user_id>:<exp>` so swapping the user_id
+// invalidates the token. The user_id is percent-encoded so non-ASCII names
+// survive cookies and Authorization headers; for ASCII slugs the encoding is
+// the identity, so tokens issued before Unicode names keep verifying.
 async function hmacForUser(secret: string, message: string): Promise<string> {
   const key = await crypto.subtle.importKey(
     "raw", enc.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
@@ -204,26 +216,41 @@ export async function signUserToken(
 ): Promise<string> {
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
   const sig = await hmacForUser(secret, `user:${userId}:${exp}`);
-  return `${userId}.${exp}.${sig}`;
+  return `${encodeURIComponent(userId)}.${exp}.${sig}`;
+}
+
+/** Verify signature + expiry. Returns the user and expiry (unix seconds) so
+ *  the caller can also compare the issue time against users.session_epoch. */
+export async function verifyUserTokenDetailed(
+  secret: string,
+  token: string | undefined,
+): Promise<{ user: string; exp: number } | null> {
+  if (!token) return null;
+  const dot1 = token.indexOf(".");
+  if (dot1 <= 0) return null;
+  const dot2 = token.indexOf(".", dot1 + 1);
+  if (dot2 <= dot1) return null;
+  let user: string;
+  try {
+    user = decodeURIComponent(token.slice(0, dot1));
+  } catch {
+    return null;
+  }
+  const expStr = token.slice(dot1 + 1, dot2);
+  const sig = token.slice(dot2 + 1);
+  if (!isUserSlug(user)) return null;
+  if (!/^[0-9]{1,12}$/.test(expStr)) return null;
+  const exp = parseInt(expStr, 10);
+  if (!Number.isFinite(exp) || exp * 1000 < Date.now()) return null;
+  const expected = await hmacForUser(secret, `user:${user}:${exp}`);
+  return timingSafeEqual(expected, sig) ? { user, exp } : null;
 }
 
 export async function verifyUserToken(
   secret: string,
   token: string | undefined,
 ): Promise<string | null> {
-  if (!token) return null;
-  const dot1 = token.indexOf(".");
-  if (dot1 <= 0) return null;
-  const dot2 = token.indexOf(".", dot1 + 1);
-  if (dot2 <= dot1) return null;
-  const user = token.slice(0, dot1);
-  const expStr = token.slice(dot1 + 1, dot2);
-  const sig = token.slice(dot2 + 1);
-  if (!/^[a-z0-9-]+$/.test(user)) return null;
-  const exp = parseInt(expStr, 10);
-  if (!Number.isFinite(exp) || exp * 1000 < Date.now()) return null;
-  const expected = await hmacForUser(secret, `user:${user}:${exp}`);
-  return timingSafeEqual(expected, sig) ? user : null;
+  return (await verifyUserTokenDetailed(secret, token))?.user ?? null;
 }
 
 export function parseCookie(header: string | null | undefined, name: string): string | undefined {

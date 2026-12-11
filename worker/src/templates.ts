@@ -6,7 +6,7 @@ import type { EncyclopediaData } from "./wiki/encyclopedia";
 import { kindLabel, kindRank } from "./wiki/encyclopedia";
 import type { GraphData } from "./wiki/graph";
 import type { Lang } from "./i18n";
-import { t as ti, tx, linkPath, langPrefix } from "./i18n";
+import { t as ti, tx, linkPath, langPrefix, localizeHtml, SUPPORTED, LANG_NAMES, LANG_SEGMENT } from "./i18n";
 
 // Common opts every render function passes to layout(). Threading these
 // through (instead of defaulting in layout) is what guarantees nav links
@@ -17,6 +17,18 @@ type ChromeOpts = {
   lang?: Lang;
 };
 import { renderMarkdown } from "./wiki/render";
+import { formatWdTime, labelFor, summaryFor, type EntityData } from "./wikidata/entity";
+
+// Small inline icons for the navigation (stroke icons, inherit colour).
+const ICON = {
+  home: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></svg>',
+  wiki: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z"/><path d="M19 19v2H6"/></svg>',
+  camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
+  quests: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="6"/><path d="M9 14l-2 7 5-3 5 3-2-7"/></svg>',
+  more: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="19" cy="12" r="1.5"/></svg>',
+  globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
+};
 
 function layout(opts: {
   title: string;
@@ -29,23 +41,37 @@ function layout(opts: {
   const lang: Lang = opts.lang ?? "en";
   const active = opts.active ?? "";
   const navLink = (href: string, label: string, key: string) =>
-    `<a href="${href}"${active === key ? ' class="active"' : ""}>${label}</a>`;
-  // The user pill is rendered server-side when known, otherwise filled in by
-  // main.js on page load via /api/me — this lets every render function stay
-  // simple while still showing the right state on every page.
+    `<a href="${href}"${active === key ? ' class="active" aria-current="page"' : ""}>${label}</a>`;
   const userForLink = opts.currentUser || "demo"; // safe fallback to default tenant
   const L = (path: string) => linkPath(lang, path);
   const wikiHref = L(`/wiki/${encodeURIComponent(userForLink)}/index`);
+  const searchHref = L(`/wiki/${encodeURIComponent(userForLink)}/_search`);
+  const exploreActive = active === "timeline" || active === "map" || active === "graph";
+
+  // Signed in → name pill + sign out. Signed out → a real sign-in button
+  // (rendered here, not patched in by script, so it works without JS).
   const userPill = opts.isSignedIn && opts.currentUser
-    ? `<span class="user-pill" data-user-pill>
+    ? `<span class="user-pill">
         <a class="user-pill-name" href="${L("/me/security")}" title="${tx("nav.security", lang)}">@${escapeHtml(opts.currentUser)}</a>
         <form method="POST" action="${L("/logout")}" class="user-pill-form" title="${tx("nav.signout", lang)}">
           <button type="submit" class="user-pill-out" aria-label="${tx("nav.signout", lang)}">↩</button>
         </form>
       </span>`
-    : `<span class="user-pill-slot" data-user-pill></span>`;
+    : `<a class="user-pill-signin" href="${L("/login")}">${tx("nav.signin", lang)}</a>`;
 
-  return `<!doctype html>
+  // Language menu. Each entry links to the language's URL segment for the
+  // home page; main.js upgrades the links to keep the visitor on the page
+  // they are reading.
+  const langMenu = `<details class="lang-menu" data-menu>
+        <summary class="lang-toggle" aria-label="${tx("lang.toggleAria", lang)}" title="${tx("lang.toggleAria", lang)}">
+          ${ICON.globe}<span class="lang-current">${escapeHtml(LANG_NAMES[lang])}</span>
+        </summary>
+        <ul class="menu-list" role="list">
+          ${SUPPORTED.map((l) => `<li><a href="/${LANG_SEGMENT[l]}/" data-lang-link="${LANG_SEGMENT[l]}" lang="${l}" hreflang="${l}"${l === lang ? ' aria-current="true"' : ""}>${escapeHtml(LANG_NAMES[l])}</a></li>`).join("")}
+        </ul>
+      </details>`;
+
+  const html = `<!doctype html>
 <html lang="${lang}">
 <head>
   <meta charset="utf-8" />
@@ -53,9 +79,6 @@ function layout(opts: {
   <meta name="color-scheme" content="light dark" />
   <title>${escapeHtml(opts.title)}</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;0,9..144,700;1,9..144,500&display=swap" />
   <link rel="stylesheet" href="/static/css/style.css" />
   <script>
     (function () {
@@ -65,23 +88,13 @@ function layout(opts: {
         document.documentElement.setAttribute('data-theme', t);
       } catch (_) {}
     })();
-    (function () {
-      // Sync language with the museiq_lang cookie before paint so the
-      // [data-lang] CSS rule hides the right elements from frame 1.
-      try {
-        var m = document.cookie.match(/(?:^|;\s*)museiq_lang=([^;]+)/);
-        var lang = m ? decodeURIComponent(m[1]) : 'en';
-        if (lang !== 'en' && lang !== 'zh-CN' && lang !== 'zh-TW') lang = 'en';
-        document.documentElement.setAttribute('lang', lang);
-      } catch (_) {}
-    })();
   </script>
 </head>
 <body>
-  <a class="skip" href="#main">${ti("a11y.skipToContent")}</a>
+  <a class="skip" href="#main">${tx("a11y.skipToContent", lang)}</a>
   <header class="site-header">
     <div class="container header-inner">
-      <a href="/" class="brand" aria-label="MuseIQ home">
+      <a href="${L("/")}" class="brand" aria-label="MuseIQ">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
             <path d="M4 26L16 6l12 20H4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
@@ -90,41 +103,44 @@ function layout(opts: {
         </span>
         <span class="brand-text">
           <strong>MuseIQ</strong>
-          <small>${ti("brand.subtitle")}</small>
+          <small>${tx("brand.subtitle", lang)}</small>
         </span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        ${navLink(L("/"), ti("nav.home"), "home")}
-        ${navLink(wikiHref, ti("nav.wiki"), "wiki")}
-        ${navLink(L("/me/timeline"), ti("nav.timeline"), "timeline")}
-        ${navLink(L("/me/map"), ti("nav.map"), "map")}
-        ${navLink(L("/me/graph"), ti("nav.graph"), "graph")}
-        ${navLink(L("/me/quests"), ti("nav.quests"), "quests")}
-        ${navLink(L("/interactions/view"), ti("nav.captures"), "list")}
+      <nav class="nav" aria-label="${tx("nav.home", lang)}">
+        ${navLink(L("/"), tx("nav.home", lang), "home")}
+        ${navLink(wikiHref, tx("nav.wiki", lang), "wiki")}
+        <details class="nav-menu" data-menu>
+          <summary${exploreActive ? ' class="active"' : ""}>${tx("nav.explore", lang)}</summary>
+          <ul class="menu-list" role="list">
+            <li>${navLink(L("/me/timeline"), tx("nav.timeline", lang), "timeline")}</li>
+            <li>${navLink(L("/me/map"), tx("nav.map", lang), "map")}</li>
+            <li>${navLink(L("/me/graph"), tx("nav.graph", lang), "graph")}</li>
+          </ul>
+        </details>
+        ${navLink(L("/me/quests"), tx("nav.quests", lang), "quests")}
+        ${navLink(L("/interactions/view"), tx("nav.captures", lang), "list")}
       </nav>
-      ${userPill}
-      <button class="lang-toggle" type="button" data-lang-toggle title="${tx("lang.toggleAria", lang)}" aria-label="${tx("lang.toggleAria", lang)}">
-        ${ti("lang.toggleNext")}
-      </button>
-      <a class="nav-icon" href="${L(`/wiki/${encodeURIComponent(userForLink)}/_search`)}" title="${tx("nav.search", lang)}" aria-label="${tx("nav.search", lang)}">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
-      </a>
-      <button class="theme-toggle" type="button" aria-label="Toggle color theme" data-theme-toggle>
-        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
-        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
-      </button>
+      <div class="header-tools">
+        ${userPill}
+        ${langMenu}
+        <a class="nav-icon" href="${searchHref}" title="${tx("nav.search", lang)}" aria-label="${tx("nav.search", lang)}">${ICON.search}</a>
+        <button class="theme-toggle" type="button" aria-label="${tx("theme.toggle", lang)}" title="${tx("theme.toggle", lang)}" data-theme-toggle>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
     </div>
   </header>
   <main id="main">${opts.body}</main>
-  <div class="lightbox" data-lightbox hidden aria-hidden="true" role="dialog" aria-modal="true" aria-label="Image viewer">
-    <button class="lightbox-close" type="button" aria-label="Close" data-lightbox-close>
+  <div class="lightbox" data-lightbox hidden aria-hidden="true" role="dialog" aria-modal="true" aria-label="${tx("lightbox.viewer", lang)}">
+    <button class="lightbox-close" type="button" aria-label="${tx("lightbox.close", lang)}" data-lightbox-close>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
     </button>
     <figure class="lightbox-figure">
       <img data-lightbox-img alt="" />
       <figcaption>
         <span data-lightbox-caption></span>
-        <a class="lightbox-open" data-lightbox-link hidden>Open wiki page →</a>
+        <a class="lightbox-open" data-lightbox-link hidden>${tx("wiki.openWikiPage", lang)}</a>
       </figcaption>
     </figure>
   </div>
@@ -132,12 +148,30 @@ function layout(opts: {
     <div class="container footer-inner">
       <span>© ${new Date().getFullYear()} MuseIQ</span>
       <span class="dot" aria-hidden="true">·</span>
-      <span>${ti("footer.edgeRendered")}</span>
+      <a href="${L("/about")}">${tx("nav.about", lang)}</a>
     </div>
   </footer>
+  <nav class="tabbar" aria-label="${tx("nav.more", lang)}">
+    <a href="${L("/")}"${active === "home" ? ' class="active" aria-current="page"' : ""}>${ICON.home}<span>${tx("nav.home", lang)}</span></a>
+    <a href="${wikiHref}"${active === "wiki" ? ' class="active" aria-current="page"' : ""}>${ICON.wiki}<span>${tx("nav.wiki", lang)}</span></a>
+    <a href="${L("/interactions/view")}"${active === "list" ? ' class="active" aria-current="page"' : ""}>${ICON.camera}<span>${tx("nav.captures", lang)}</span></a>
+    <a href="${L("/me/quests")}"${active === "quests" ? ' class="active" aria-current="page"' : ""}>${ICON.quests}<span>${tx("nav.quests", lang)}</span></a>
+    <details class="tabbar-more" data-menu>
+      <summary${exploreActive ? ' class="active"' : ""}>${ICON.more}<span>${tx("nav.more", lang)}</span></summary>
+      <ul class="menu-list" role="list">
+        <li><a href="${L("/me/timeline")}">${tx("nav.timeline", lang)}</a></li>
+        <li><a href="${L("/me/map")}">${tx("nav.map", lang)}</a></li>
+        <li><a href="${L("/me/graph")}">${tx("nav.graph", lang)}</a></li>
+        <li><a href="${searchHref}">${tx("nav.search", lang)}</a></li>
+        <li><a href="${L(`/wiki/${encodeURIComponent(userForLink)}/_ask`)}">${tx("home.explore.ask", lang)}</a></li>
+        <li><a href="${opts.isSignedIn ? L("/me/security") : L("/login")}">${opts.isSignedIn ? tx("nav.security", lang) : tx("nav.signin", lang)}</a></li>
+      </ul>
+    </details>
+  </nav>
   <script src="/static/js/main.js" defer></script>
 </body>
 </html>`;
+  return localizeHtml(html, lang);
 }
 
 export function renderStudentHome(opts: { user: string; data: DashboardData; isSignedIn?: boolean; lang?: Lang }): string {
@@ -146,8 +180,13 @@ export function renderStudentHome(opts: { user: string; data: DashboardData; isS
   const L = (path: string) => linkPath(lang, path);
   const { totals, recent, inProgress, earnedRecent, nextAdventure } = data;
 
-  const hour = new Date().getHours();
-  const greetingKey = hour < 5 ? "home.greeting.night" : hour < 12 ? "home.greeting.morning" : hour < 18 ? "home.greeting.afternoon" : "home.greeting.evening";
+  // The worker runs in UTC and can't know the reader's clock, so render a
+  // neutral greeting and let main.js swap in the time-of-day one.
+  const greeting = `<span data-greeting><span data-greeting-slot="default">${tx("home.greeting.hello", lang)}</span>${
+    (["night", "morning", "afternoon", "evening"] as const)
+      .map((slot) => `<span data-greeting-slot="${slot}" hidden>${tx(`home.greeting.${slot}`, lang)}</span>`)
+      .join("")
+  }</span>`;
 
   const recentCard = (r: typeof recent[number]) => {
     const src = "/media/" + r.image.split("/").map(encodeURIComponent).join("/");
@@ -192,11 +231,19 @@ export function renderStudentHome(opts: { user: string; data: DashboardData; isS
     </a>`;
   };
 
-  const body = `
+  const demoBanner = isSignedIn ? "" : `
+  <div class="demo-banner">
+    <div class="container demo-banner-inner">
+      <span>${tx("home.demoBanner", lang)}</span>
+      <a class="btn btn-primary btn-sm" href="${L("/login")}">${tx("home.demoCta", lang)}</a>
+    </div>
+  </div>`;
+
+  const body = `${demoBanner}
   <section class="dash-hero">
     <div class="container dash-hero-inner">
       <div>
-        <p class="eyebrow">${ti(greetingKey)}, ${ti("home.subtitle")}</p>
+        <p class="eyebrow">${greeting} · ${tx("home.subtitle", lang)}</p>
         <h1>${ti("home.title")}</h1>
         <p class="lede">${ti("home.tagline")}</p>
       </div>
@@ -313,6 +360,8 @@ export function renderStudentHome(opts: { user: string; data: DashboardData; isS
   </section>
 
   <style>
+    .demo-banner { background: var(--accent-soft); border-bottom: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); color: var(--accent-ink); font-size: .92rem; }
+    .demo-banner-inner { display: flex; align-items: center; justify-content: center; gap: .9rem; flex-wrap: wrap; padding-top: .6rem; padding-bottom: .6rem; text-align: center; }
     .dash-hero { background: var(--bg-hero); padding: 3rem 0 2.5rem; border-bottom: 1px solid var(--border); }
     .dash-hero-inner { display: grid; grid-template-columns: 1.6fr 1fr; gap: 3rem; align-items: end; }
     .dash-hero h1 { font-size: clamp(1.8rem, 3.6vw, 2.6rem); margin: .35rem 0 .75rem; max-width: 22ch; }
@@ -372,71 +421,97 @@ export function renderStudentHome(opts: { user: string; data: DashboardData; isS
 }
 
 export function renderLogin(opts: {
+  step: "name" | "pin" | "setup";   // 1: who are you → 2a: enter PIN, or 2b: choose a PIN
   next: string;
   error: string | null;
   currentUser: string;
   isSignedIn: boolean;
   lang?: Lang;
-  requirePin?: boolean;     // step 2 — user has an active PIN
   nameValue?: string;       // prefill on step 2 / re-render after error
+  emailValue?: string;
   lockedUntilSec?: number;  // remaining seconds in lockout (0 = not locked)
 }): string {
-  const { next, error, currentUser, isSignedIn } = opts;
+  const { next, error, currentUser, isSignedIn, step } = opts;
   const lang: Lang = opts.lang ?? "en";
   const L = (p: string) => linkPath(lang, p);
-  const safeNext = next.startsWith("/") ? next : "/";
-  const requirePin = !!opts.requirePin;
+  const safeNext = next.startsWith("/") && !next.startsWith("//") ? next : "/";
   const nameValue = opts.nameValue ?? "";
   const lockedFor = Math.max(0, Math.floor(opts.lockedUntilSec ?? 0));
 
   const lockedBanner = lockedFor > 0
-    ? `<p class="login-error" role="alert">${tx("login.locked", lang).replace("%s", String(Math.ceil(lockedFor / 60)))}</p>`
+    ? `<p class="login-error" role="alert">${escapeHtml(tx("login.locked", lang).replace("%s", String(Math.ceil(lockedFor / 60))))}</p>`
     : "";
 
-  const nameField = requirePin
-    ? `<input id="login-name" type="text" name="name" value="${escapeHtml(nameValue)}" readonly autocomplete="username" />
-       <p class="login-name-row"><span class="muted">${tx("login.signingInAs", lang)} <strong>${escapeHtml(nameValue)}</strong></span> <a href="${L("/login")}" class="login-switch">${tx("login.switchUser", lang)}</a></p>`
-    : `<input id="login-name" type="text" name="name" value="${escapeHtml(nameValue)}" placeholder="${tx("login.placeholder", lang)}" autofocus required maxlength="32" autocomplete="username" />`;
+  const pinInput = (id: string, name: string, autocomplete: string, extra = "") =>
+    `<input id="${id}" class="pin-input" type="password" name="${name}" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6" required autocomplete="${autocomplete}" ${extra} />`;
 
-  const pinField = requirePin
-    ? `<label for="login-pin" class="login-label">${tx("login.pinLabel", lang)}</label>
-       <input id="login-pin" type="text" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required ${lockedFor > 0 ? "disabled" : "autofocus"} autocomplete="one-time-code" />
-       <p class="login-forgot"><a href="${L(`/login/forgot?name=${encodeURIComponent(nameValue)}`)}">${tx("login.forgot", lang)}</a></p>`
-    : "";
+  const lockedName = `
+        <input id="login-name" type="text" name="name" value="${escapeHtml(nameValue)}" readonly autocomplete="username" />
+        <p class="login-name-row"><span class="muted">${tx("login.signingInAs", lang)} <strong>${escapeHtml(nameValue)}</strong></span> <a href="${L(`/login?next=${encodeURIComponent(safeNext)}`)}" class="login-switch">${tx("login.switchUser", lang)}</a></p>`;
 
-  const submitLabel = requirePin ? tx("login.submitPin", lang) : tx("login.submit", lang);
+  let title = tx("login.title", lang);
+  let subtitle = tx("login.subtitle", lang);
+  let fields = `
+        <input id="login-name" type="text" name="name" value="${escapeHtml(nameValue)}" placeholder="${tx("login.placeholder", lang)}" autofocus required maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false" />`;
+  let submitLabel = tx("login.submit", lang);
+  let footer = `<p class="muted login-hint">${tx("login.hint", lang)}</p>`;
+
+  if (step === "pin") {
+    title = tx("login.pinTitle", lang);
+    subtitle = tx("login.pinSubtitle", lang);
+    fields = `${lockedName}
+        <label for="login-pin" class="login-label">${tx("login.pinLabel", lang)}</label>
+        ${pinInput("login-pin", "pin", "current-password", lockedFor > 0 ? "disabled" : "autofocus")}
+        <p class="login-forgot"><a href="${L(`/login/forgot?name=${encodeURIComponent(nameValue)}`)}">${tx("login.forgot", lang)}</a></p>`;
+    submitLabel = tx("login.submitPin", lang);
+    footer = "";
+  } else if (step === "setup") {
+    title = tx("login.setupTitle", lang);
+    subtitle = tx("login.setupSubtitle", lang);
+    fields = `${lockedName}
+        <input type="hidden" name="mode" value="setup" />
+        <label for="login-pin" class="login-label">${tx("login.newPin", lang)}</label>
+        ${pinInput("login-pin", "pin", "new-password", "autofocus")}
+        <label for="login-pin-confirm" class="login-label">${tx("login.confirmPin", lang)}</label>
+        ${pinInput("login-pin-confirm", "pin_confirm", "new-password")}
+        <label for="login-email" class="login-label">${tx("login.emailOptional", lang)}</label>
+        <input id="login-email" type="email" name="email" maxlength="120" autocomplete="email" value="${escapeHtml(opts.emailValue ?? "")}" placeholder="name@example.com" />
+        <p class="muted login-field-help">${tx("login.emailHelp", lang)}</p>`;
+    submitLabel = tx("login.submitSetup", lang);
+    footer = "";
+  }
 
   const body = `
   <section class="login-screen">
     <div class="container login-inner">
-      <p class="eyebrow">${ti("login.eyebrow")}</p>
-      <h1>${requirePin ? tx("login.pinTitle", lang) : ti("login.title")}</h1>
-      <p class="muted">${requirePin ? tx("login.pinSubtitle", lang) : ti("login.subtitle")}</p>
+      <p class="eyebrow">${tx("login.eyebrow", lang)}</p>
+      <h1>${title}</h1>
+      <p class="muted">${subtitle}</p>
       ${lockedBanner}
-      ${error ? `<p class="login-error">${escapeHtml(error)}</p>` : ""}
+      ${error ? `<p class="login-error" role="alert">${escapeHtml(error)}</p>` : ""}
       <form method="POST" action="${L("/login")}" class="login-form">
         <input type="hidden" name="next" value="${escapeHtml(safeNext)}" />
-        <label for="login-name" class="login-label">${ti("login.label")}</label>
-        ${nameField}
-        ${pinField}
+        <label for="login-name" class="login-label">${tx("login.label", lang)}</label>
+        ${fields}
         <button class="btn btn-primary" type="submit" ${lockedFor > 0 ? "disabled" : ""}>${submitLabel}</button>
       </form>
-      ${requirePin ? "" : `<p class="muted login-hint">${ti("login.hint")}</p>`}
+      ${footer}
     </div>
   </section>
   <style>
-    .login-screen { padding: 4rem 1.5rem; }
+    .login-screen { padding: clamp(2rem, 8vw, 4rem) 0; }
     .login-inner { max-width: 460px; margin: 0 auto; text-align: center; }
-    .login-inner h1 { font-family: 'Fraunces', serif; font-size: clamp(1.8rem, 4vw, 2.6rem); margin: .5rem 0 .75rem; }
+    .login-inner h1 { font-size: clamp(1.8rem, 4vw, 2.6rem); margin: .5rem 0 .75rem; }
     .login-form {
       display: flex;
       flex-direction: column;
       gap: .75rem;
-      max-width: 320px;
+      max-width: 340px;
       margin: 1.5rem auto 1rem;
     }
-    .login-label { font-size: .82rem; color: var(--ink-muted); text-align: left; letter-spacing: 0.02em; }
+    .login-label { font-size: .85rem; color: var(--ink-soft); text-align: left; font-weight: 500; }
     .login-form input {
+      width: 100%;
       padding: .8rem 1rem;
       font-size: 1.05rem;
       border-radius: var(--radius);
@@ -451,29 +526,31 @@ export function renderLogin(opts: {
       outline-offset: 0;
       border-color: var(--primary);
     }
-    .login-form button { padding: .85rem; font-size: 1rem; }
+    .login-form button { padding: .85rem; font-size: 1rem; justify-content: center; margin-top: .35rem; }
     .login-error {
       padding: .75rem 1rem;
+      margin-top: 1rem;
       background: #FEE2E2;
       border: 1px solid #FCA5A5;
       border-radius: var(--radius-sm);
       color: #991B1B;
       font-size: .9rem;
     }
-    .login-hint { font-size: .82rem; max-width: 360px; margin: 1rem auto 0; }
-    .login-name-row { display:flex; justify-content: space-between; align-items: center; gap:.5rem; font-size:.82rem; margin: .35rem 0 .5rem; }
-    .login-switch { font-size: .82rem; color: var(--accent-ink); text-decoration: underline; }
+    .login-hint { font-size: .85rem; max-width: 360px; margin: 1rem auto 0; }
+    .login-field-help { font-size: .8rem; text-align: left; margin-top: -.35rem; }
+    .login-name-row { display:flex; justify-content: space-between; align-items: center; gap:.5rem; font-size:.82rem; margin: -.25rem 0 .25rem; text-align: left; }
+    .login-switch { font-size: .82rem; color: var(--accent-ink); text-decoration: underline; white-space: nowrap; }
     .login-form input[readonly] { background: var(--bg-soft); color: var(--ink-soft); cursor: default; }
-    .login-form input[name="pin"] {
-      letter-spacing: .6em;
+    .login-form .pin-input {
+      letter-spacing: .5em;
       font-variant-numeric: tabular-nums;
       font-size: 1.4rem;
-      padding-left: 1rem;
+      text-indent: .5em;              /* optically centre the tracked digits */
     }
     .login-forgot { text-align: right; font-size: .82rem; margin: -.25rem 0 .25rem; }
     .login-forgot a { color: var(--accent-ink); text-decoration: underline; }
   </style>`;
-  return layout({ title: "Sign in — MuseIQ", body, currentUser, isSignedIn, lang });
+  return layout({ title: `${tx("nav.signin", lang)} — MuseIQ`, body, currentUser, isSignedIn, lang });
 }
 
 // ─── Security: /me/security ───
@@ -484,10 +561,12 @@ export function renderLogin(opts: {
 export type SecurityState =
   | { kind: "none" }
   | { kind: "pending"; pendingEmail: string; expiresAtIso: string }
+  | { kind: "pin_only"; pinSetAt: string | null }
   | { kind: "active"; email: string; pinSetAt: string | null };
 
 export function renderSecurity(opts: {
   state: SecurityState;
+  isPublic?: boolean;
   flash?: { kind: "success" | "error"; message: string } | null;
   currentUser: string;
   isSignedIn: boolean;
@@ -534,6 +613,31 @@ export function renderSecurity(opts: {
         </form>
       </div>
     `;
+  } else if (state.kind === "pin_only") {
+    panelHtml = `
+      <h2>${tx("security.pinOnly.title", lang)}</h2>
+      <p class="muted">${tx("security.pinOnly.subtitle", lang)}</p>
+      <form method="POST" action="/me/security/start-pin" class="sec-form">
+        <label class="sec-label" for="sec-email-3">${tx("security.email.label", lang)}</label>
+        <input id="sec-email-3" type="email" name="email" required maxlength="120" autocomplete="email" placeholder="name@example.com" />
+        <label class="sec-label" for="sec-pin-3">${tx("security.changeEmail.pinLabel", lang)}</label>
+        <input id="sec-pin-3" type="text" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="current-password" placeholder="${tx("security.changeEmail.pinPlaceholder", lang)}" />
+        <input type="hidden" name="reuse_active" value="1" />
+        <button type="submit" class="btn btn-primary">${tx("security.setup.button", lang)}</button>
+      </form>
+      <details class="sec-fold">
+        <summary>${tx("security.changePin.title", lang)}</summary>
+        <form method="POST" action="/me/security/change-pin" class="sec-form">
+          <label class="sec-label" for="sec-pin-old">${tx("security.changePin.current", lang)}</label>
+          <input id="sec-pin-old" type="text" name="current_pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="current-password" />
+          <label class="sec-label" for="sec-pin-new">${tx("security.changePin.new", lang)}</label>
+          <input id="sec-pin-new" type="text" name="new_pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="new-password" />
+          <label class="sec-label" for="sec-pin-new-confirm">${tx("security.changePin.confirm", lang)}</label>
+          <input id="sec-pin-new-confirm" type="text" name="new_pin_confirm" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required />
+          <button type="submit" class="btn">${tx("security.changePin.button", lang)}</button>
+        </form>
+      </details>
+    `;
   } else {
     panelHtml = `
       <h2>${tx("security.active.title", lang)}</h2>
@@ -566,15 +670,6 @@ export function renderSecurity(opts: {
         </form>
       </details>
 
-      <details class="sec-fold">
-        <summary class="sec-danger">${tx("security.disable.title", lang)}</summary>
-        <form method="POST" action="/me/security/disable-pin" class="sec-form" onsubmit="return confirm(${JSON.stringify(tx("security.disable.confirm", lang))});">
-          <p class="muted small">${tx("security.disable.note", lang)}</p>
-          <label class="sec-label" for="sec-disable-pin">${tx("security.changePin.current", lang)}</label>
-          <input id="sec-disable-pin" type="text" name="pin" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required autocomplete="current-password" />
-          <button type="submit" class="btn btn-danger">${tx("security.disable.button", lang)}</button>
-        </form>
-      </details>
     `;
   }
 
@@ -586,6 +681,14 @@ export function renderSecurity(opts: {
       <p class="muted">${tx("security.subtitle", lang).replace("%s", `<strong>${escapeHtml(currentUser)}</strong>`)}</p>
       ${flashHtml}
       <div class="sec-card">${panelHtml}</div>
+      <div class="sec-card">
+        <h2>${tx("security.visibility.title", lang)}</h2>
+        <p class="muted">${tx(opts.isPublic ? "security.visibility.public" : "security.visibility.private", lang)}</p>
+        <form method="POST" action="/me/security/visibility" class="sec-form">
+          <input type="hidden" name="public" value="${opts.isPublic ? "0" : "1"}" />
+          <button type="submit" class="btn">${tx(opts.isPublic ? "security.visibility.makePrivate" : "security.visibility.makePublic", lang)}</button>
+        </form>
+      </div>
     </div>
   </section>
   <style>
@@ -923,11 +1026,11 @@ export function renderList(data: {
           </svg>
         </div>
         <h3>${query
-          ? `<span data-lang="en">No matching interactions</span><span data-lang="zh-CN">没有匹配的拍摄记录</span><span data-lang="zh-TW">沒有符合的拍攝紀錄</span>`
+          ? `<span data-lang="en">No matching interactions</span><span data-lang="zh-CN">没有匹配的拍摄记录</span><span data-lang="zh-TW">沒有符合的拍攝紀錄</span><span data-lang="es">No hay capturas que coincidan</span>`
           : ti("captures.empty")
         }</h3>
         <p>${query
-          ? `<span data-lang="en">Nothing matches "${escapeHtml(query)}". Try a different keyword.</span><span data-lang="zh-CN">没有匹配「${escapeHtml(query)}」的内容。换个关键词试试。</span><span data-lang="zh-TW">沒有符合「${escapeHtml(query)}」的內容。換個關鍵字試試。</span>`
+          ? `<span data-lang="en">Nothing matches "${escapeHtml(query)}". Try a different keyword.</span><span data-lang="zh-CN">没有匹配「${escapeHtml(query)}」的内容。换个关键词试试。</span><span data-lang="zh-TW">沒有符合「${escapeHtml(query)}」的內容。換個關鍵字試試。</span><span data-lang="es">Nada coincide con «${escapeHtml(query)}». Prueba con otra palabra.</span>`
           : ti("captures.emptyHint")
         }</p>
       </div>`;
@@ -948,8 +1051,8 @@ export function renderList(data: {
       <nav class="pagination" aria-label="Pagination">
         ${
           hasPrev
-            ? `<a href="${qp(page - 1)}" class="page-link" rel="prev"><span data-lang="en">← Prev</span><span data-lang="zh-CN">← 上一页</span><span data-lang="zh-TW">← 上一頁</span></a>`
-            : `<span class="page-link disabled"><span data-lang="en">← Prev</span><span data-lang="zh-CN">← 上一页</span><span data-lang="zh-TW">← 上一頁</span></span>`
+            ? `<a href="${qp(page - 1)}" class="page-link" rel="prev"><span data-lang="en">← Prev</span><span data-lang="zh-CN">← 上一页</span><span data-lang="zh-TW">← 上一頁</span><span data-lang="es">← Anterior</span></a>`
+            : `<span class="page-link disabled"><span data-lang="en">← Prev</span><span data-lang="zh-CN">← 上一页</span><span data-lang="zh-TW">← 上一頁</span><span data-lang="es">← Anterior</span></span>`
         }
         ${
           start > 1
@@ -970,8 +1073,8 @@ export function renderList(data: {
         }
         ${
           hasNext
-            ? `<a href="${qp(page + 1)}" class="page-link" rel="next"><span data-lang="en">Next →</span><span data-lang="zh-CN">下一页 →</span><span data-lang="zh-TW">下一頁 →</span></a>`
-            : `<span class="page-link disabled"><span data-lang="en">Next →</span><span data-lang="zh-CN">下一页 →</span><span data-lang="zh-TW">下一頁 →</span></span>`
+            ? `<a href="${qp(page + 1)}" class="page-link" rel="next"><span data-lang="en">Next →</span><span data-lang="zh-CN">下一页 →</span><span data-lang="zh-TW">下一頁 →</span><span data-lang="es">Siguiente →</span></a>`
+            : `<span class="page-link disabled"><span data-lang="en">Next →</span><span data-lang="zh-CN">下一页 →</span><span data-lang="zh-TW">下一頁 →</span><span data-lang="es">Siguiente →</span></span>`
         }
       </nav>`
       : "";
@@ -984,7 +1087,7 @@ export function renderList(data: {
           <p class="eyebrow">${ti("captures.eyebrow")}</p>
           <h1>${ti("captures.title")}</h1>
           <p class="muted">${count.toLocaleString()} ${count === 1 ? ti("captures.entry") : ti("captures.entries")}${
-            query ? ` <span data-lang="en">matching "${escapeHtml(query)}"</span><span data-lang="zh-CN">匹配「${escapeHtml(query)}」</span><span data-lang="zh-TW">符合「${escapeHtml(query)}」</span>` : ""
+            query ? ` <span data-lang="en">matching "${escapeHtml(query)}"</span><span data-lang="zh-CN">匹配「${escapeHtml(query)}」</span><span data-lang="zh-TW">符合「${escapeHtml(query)}」</span><span data-lang="es">que coinciden con «${escapeHtml(query)}»</span>` : ""
           }.</p>
         </div>
         <form class="search" method="get" action="/interactions/view" role="search">
@@ -1202,11 +1305,11 @@ export function renderAdminList(data: {
     totalPages > 1
       ? `
       <nav class="pagination" aria-label="Pagination">
-        ${hasPrev ? `<a href="${qp(page - 1)}" class="page-link" rel="prev"><span data-lang="en">← Prev</span><span data-lang="zh-CN">← 上一页</span><span data-lang="zh-TW">← 上一頁</span></a>` : `<span class="page-link disabled"><span data-lang="en">← Prev</span><span data-lang="zh-CN">← 上一页</span><span data-lang="zh-TW">← 上一頁</span></span>`}
+        ${hasPrev ? `<a href="${qp(page - 1)}" class="page-link" rel="prev"><span data-lang="en">← Prev</span><span data-lang="zh-CN">← 上一页</span><span data-lang="zh-TW">← 上一頁</span><span data-lang="es">← Anterior</span></a>` : `<span class="page-link disabled"><span data-lang="en">← Prev</span><span data-lang="zh-CN">← 上一页</span><span data-lang="zh-TW">← 上一頁</span><span data-lang="es">← Anterior</span></span>`}
         ${start > 1 ? `<a href="${qp(1)}" class="page-link">1</a>${start > 2 ? '<span class="gap" aria-hidden="true">…</span>' : ""}` : ""}
         ${windowPages.map((i) => i === page ? `<span class="page-link active" aria-current="page">${i}</span>` : `<a href="${qp(i)}" class="page-link">${i}</a>`).join("")}
         ${end < totalPages ? `${end < totalPages - 1 ? '<span class="gap" aria-hidden="true">…</span>' : ""}<a href="${qp(totalPages)}" class="page-link">${totalPages}</a>` : ""}
-        ${hasNext ? `<a href="${qp(page + 1)}" class="page-link" rel="next"><span data-lang="en">Next →</span><span data-lang="zh-CN">下一页 →</span><span data-lang="zh-TW">下一頁 →</span></a>` : `<span class="page-link disabled"><span data-lang="en">Next →</span><span data-lang="zh-CN">下一页 →</span><span data-lang="zh-TW">下一頁 →</span></span>`}
+        ${hasNext ? `<a href="${qp(page + 1)}" class="page-link" rel="next"><span data-lang="en">Next →</span><span data-lang="zh-CN">下一页 →</span><span data-lang="zh-TW">下一頁 →</span><span data-lang="es">Siguiente →</span></a>` : `<span class="page-link disabled"><span data-lang="en">Next →</span><span data-lang="zh-CN">下一页 →</span><span data-lang="zh-TW">下一頁 →</span><span data-lang="es">Siguiente →</span></span>`}
       </nav>`
       : "";
 
@@ -1228,7 +1331,7 @@ export function renderAdminList(data: {
           </form>
           <a class="btn btn-ghost btn-sm" href="/admin/lint/default" title="Wiki health check">Lint</a>
           <a class="btn btn-ghost btn-sm" href="/wiki/default/index" title="Browse the wiki">Wiki</a>
-          <a class="btn btn-ghost btn-sm" href="/wiki/default/_search" title="Search the wiki">Search</a>
+          <a class="btn btn-ghost btn-sm" href="/wiki/demo/_search" title="Search the wiki">Search the wiki</a>
           <form method="POST" action="/admin/ingest-all-pending" onsubmit="return confirm('Run AI ingest on all pending/failed interactions? Uses DeepSeek quota.');">
             <button type="submit" class="btn btn-ghost btn-sm" title="Drain pending+failed into the ingest queue">Ingest all pending</button>
           </form>
@@ -1346,16 +1449,16 @@ export function renderAdminList(data: {
 }
 
 export function renderError(message: string, chrome: ChromeOpts = {}): string {
+  const lang: Lang = chrome.lang ?? "en";
   const body = `
   <section class="error-screen">
     <div class="container error-inner">
-      <p class="eyebrow">Error</p>
-      <h1>Something didn't go right.</h1>
+      <h1>${tx("error.title", lang)}</h1>
       <pre class="error-detail">${escapeHtml(message)}</pre>
-      <a class="btn btn-primary" href="/">← Back home</a>
+      <a class="btn btn-primary" href="${linkPath(lang, "/")}">← ${tx("error.backHome", lang)}</a>
     </div>
   </section>`;
-  return layout({ title: "Error — MuseIQ", body, ...chrome });
+  return layout({ title: `${tx("error.title", lang)} — MuseIQ`, body, ...chrome });
 }
 
 // ───────────────────────────── Wiki render ─────────────────────────────
@@ -1365,6 +1468,83 @@ function stripFrontmatter(body: string): string {
   return m ? m[1] : body;
 }
 
+// "What Wikipedia says": the verified counterpart to the AI-written page.
+// Rendered in the reader's language only; a page view reads our cached copy
+// and never contacts Wikimedia. Chinese text is tagged data-lang="zh" so the
+// Traditional-Chinese converter in main.js picks it up.
+function renderSourceCard(opts: {
+  user: string;
+  entity: EntityData | null;
+  sameItem: Array<{ path: string; title: string; kind: string; frontmatter_json: string | null }>;
+  pageTitle: string;
+  lang: Lang;
+}): string {
+  const { entity, lang, user } = opts;
+  if (!entity) return "";
+  const zh = lang === "zh-CN" || lang === "zh-TW";
+  const zhAttr = zh ? ' data-lang="zh"' : "";
+  const picked = summaryFor(entity, lang);
+  const label = labelFor(entity.labels, lang) ?? opts.pageTitle;
+  const description = labelFor(entity.descriptions, lang);
+
+  const factRows = entity.facts.slice(0, 9).map((f) => {
+    let value: string;
+    if ("time" in f) value = formatWdTime(f.time, lang);
+    else if ("items" in f) value = f.items.map((i) => labelFor(i.labels, lang)).filter(Boolean).join(zh ? "、" : ", ");
+    else value = f.text;
+    if (!value) return "";
+    return `<div class="src-fact"><dt>${tx(`source.fact.${f.key}`, lang)}</dt><dd${"time" in f || "text" in f ? "" : zhAttr}>${escapeHtml(value)}</dd></div>`;
+  }).filter(Boolean).join("");
+
+  const also = (entity.aliases[zh ? "zh" : lang === "es" ? "es" : "en"] ?? []).filter((x) => x !== label).slice(0, 4);
+
+  const siblings = opts.sameItem.map((p) => {
+    let titleZh = "";
+    try { titleZh = String(JSON.parse(p.frontmatter_json ?? "{}").title_zh ?? ""); } catch { /* none */ }
+    const name = zh && titleZh ? `<span data-lang="zh">${escapeHtml(titleZh)}</span>` : escapeHtml(p.title);
+    return `<li><a href="${linkPath(lang, `/wiki/${encodeURIComponent(user)}/${p.path.split("/").map(encodeURIComponent).join("/")}`)}">${name}</a> <span class="muted">· ${tx(`kindLabel.${p.kind}`, lang)}</span></li>`;
+  }).join("");
+
+  if (!picked && !factRows && !siblings) return "";
+  const foreign = picked && ((zh && picked.wiki !== "zh") || (lang === "es" && picked.wiki !== "es"));
+  return `
+      <aside class="src-card" aria-label="${tx("source.title", lang)}">
+        <header class="src-head">
+          <h3>${ICON_BOOK} ${tx("source.title", lang)}</h3>
+          <a class="src-badge" href="https://www.wikidata.org/wiki/${escapeHtml(entity.qid)}" rel="noopener external" target="_blank">${tx("source.verified", lang)} · ${escapeHtml(entity.qid)}</a>
+        </header>
+        <p class="src-name"><strong${zhAttr}>${escapeHtml(label)}</strong>${description ? ` <span class="muted"${zhAttr}>— ${escapeHtml(description)}</span>` : ""}</p>
+        ${also.length ? `<p class="src-also muted">${tx("source.alsoKnown", lang)}: <span${zhAttr}>${escapeHtml(also.join(zh ? "、" : ", "))}</span></p>` : ""}
+        ${picked ? `<blockquote class="src-extract" lang="${picked.wiki === "zh" ? "zh" : picked.wiki}"${picked.wiki === "zh" ? ' data-lang="zh"' : ""}>${escapeHtml(picked.summary.extract)}</blockquote>
+        <p class="src-more">${foreign ? `<span class="muted">${tx("source.inEnglish", lang)} · </span>` : ""}<a href="${escapeHtml(picked.summary.url)}" rel="noopener external" target="_blank">${tx("source.readMore", lang)} ↗</a></p>` : ""}
+        ${factRows ? `<h4>${tx("source.facts", lang)}</h4><dl class="src-facts">${factRows}</dl>` : ""}
+        ${siblings ? `<h4>${tx("source.sameItem", lang)}</h4><ul class="src-siblings">${siblings}</ul>` : ""}
+        <p class="src-license muted">${tx(picked ? "source.attribution" : "source.factsOnly", lang)}</p>
+      </aside>
+      <style>
+        .src-card { margin: 2rem 0; padding: 1.25rem 1.4rem; background: var(--bg-elev); border: 1px solid var(--border); border-left: 4px solid var(--accent); border-radius: var(--radius); box-shadow: var(--shadow-sm); }
+        .src-head { display: flex; align-items: center; justify-content: space-between; gap: .75rem; flex-wrap: wrap; margin-bottom: .6rem; }
+        .src-head h3 { margin: 0; font-size: 1.1rem; display: flex; align-items: center; gap: .45rem; }
+        .src-head h3 svg { width: 18px; height: 18px; color: var(--accent-ink); }
+        .src-badge { font-size: .75rem; padding: .2rem .6rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); white-space: nowrap; }
+        .src-badge:hover { text-decoration: underline; }
+        .src-name { margin: 0 0 .25rem; }
+        .src-also { margin: 0 0 .5rem; font-size: .88rem; }
+        .src-extract { margin: .75rem 0 .4rem; padding: 0 0 0 .9rem; border-left: 3px solid var(--border-strong); color: var(--ink-soft); line-height: 1.65; font-style: normal; }
+        .src-more { margin: 0 0 .9rem; font-size: .9rem; }
+        .src-more a { color: var(--accent-ink); text-decoration: underline; }
+        .src-card h4 { margin: 1rem 0 .5rem; font-size: .8rem; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-muted); }
+        .src-facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: .5rem 1.25rem; margin: 0; }
+        .src-fact { display: flex; flex-direction: column; min-width: 0; }
+        .src-fact dt { font-size: .78rem; color: var(--ink-muted); }
+        .src-fact dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+        .src-siblings { margin: 0; padding-left: 1.1rem; }
+        .src-license { margin: 1rem 0 0; font-size: .75rem; }
+      </style>`;
+}
+
+const ICON_BOOK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>`;
+
 export function renderWikiPage(opts: {
   user: string;
   page: WikiPageRow;
@@ -1372,6 +1552,8 @@ export function renderWikiPage(opts: {
   inbound?: Array<{ path: string; title: string; kind: string; relation: string | null }>;
   photos?: InboundExhibit[];
   related?: CoOccurrence[];
+  entity?: EntityData | null;       // Wikidata facts + Wikipedia summary, when linked
+  sameItem?: Array<{ path: string; title: string; kind: string; frontmatter_json: string | null }>;
   currentUser?: string;
   isSignedIn?: boolean;
   lang?: Lang;
@@ -1498,8 +1680,8 @@ export function renderWikiPage(opts: {
         <h3>📍 ${ti("wiki.onMap")}</h3>
         <div id="wiki-place-map" data-lat="${fmLat}" data-lon="${fmLon}" data-title="${escapeHtml(page.title)}"></div>
       </section>
-      <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="anonymous" />
-      <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="anonymous"></script>
+      <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css" />
+      <script src="/static/vendor/leaflet/leaflet.js"></script>
       <script>
         (function () {
           var el = document.getElementById('wiki-place-map');
@@ -1563,7 +1745,7 @@ export function renderWikiPage(opts: {
           ? `<button type="button" class="btn btn-ghost btn-sm" data-gallery-toggle>
               <span data-lang="en">Show all ${photos.length}</span>
               <span data-lang="zh-CN">显示全部 ${photos.length}</span>
-              <span data-lang="zh-TW">顯示全部 ${photos.length}</span>
+              <span data-lang="zh-TW">顯示全部 ${photos.length}</span><span data-lang="es">Mostrar las ${photos.length}</span>
             </button>`
           : ""}
       </header>
@@ -1628,6 +1810,7 @@ export function renderWikiPage(opts: {
       <article class="wiki-body"${pageLangAttr}>
         ${html}
       </article>
+      ${renderSourceCard({ user, entity: opts.entity ?? null, sameItem: opts.sameItem ?? [], pageTitle: page.title, lang })}
       ${placeMapHtml}
       ${galleryHtml}
       ${relatedHtml}
@@ -2114,7 +2297,7 @@ export function renderEncyclopediaIndex(opts: {
       <header class="enc-section-head">
         <span class="enc-section-emoji">${s.emoji}</span>
         <h2>${sectionLabelHtml}</h2>
-        <span class="enc-section-count">${s.total} page${s.total === 1 ? "" : "s"}</span>
+        <span class="enc-section-count">${s.total} ${tx("wiki.pages", lang)}</span>
       </header>
       <div class="enc-kinds">${kindBlocks}</div>
     </section>`;
@@ -2137,7 +2320,7 @@ export function renderEncyclopediaIndex(opts: {
         <p class="eyebrow">
           <span data-lang="en">${escapeHtml(user === "default" ? "Your" : user + "'s")} encyclopedia</span>
           <span data-lang="zh-CN">${escapeHtml(user)} 的百科全书</span>
-          <span data-lang="zh-TW">${escapeHtml(user)} 的百科全書</span>
+          <span data-lang="zh-TW">${escapeHtml(user)} 的百科全書</span><span data-lang="es">La enciclopedia de ${escapeHtml(user)}</span>
         </p>
         <h1>${ti("enc.title")}</h1>
         <p class="muted">${data.totalPages.toLocaleString()} ${ti("enc.lede")}</p>
@@ -2330,7 +2513,7 @@ export function renderWikiSearch(opts: {
         })
         .join("")}</ul>`
     : `<p class="muted">${query
-        ? `<span data-lang="en">No matches for "${escapeHtml(query)}".</span><span data-lang="zh-CN">没有匹配「${escapeHtml(query)}」的内容。</span><span data-lang="zh-TW">沒有符合「${escapeHtml(query)}」的內容。</span>`
+        ? `<span data-lang="en">No matches for "${escapeHtml(query)}".</span><span data-lang="zh-CN">没有匹配「${escapeHtml(query)}」的内容。</span><span data-lang="zh-TW">沒有符合「${escapeHtml(query)}」的內容。</span><span data-lang="es">Nada coincide con «${escapeHtml(query)}».</span>`
         : ti("search.empty")
       }</p>`;
 
@@ -2340,14 +2523,14 @@ export function renderWikiSearch(opts: {
       <nav class="wiki-breadcrumb">
         <a href="${L(`/wiki/${encodeURIComponent(user)}/index`)}">${escapeHtml(user)}${ti("wiki.userWikiSuffix")}</a>
         <span aria-hidden="true">›</span>
-        <span>search</span>
+        <span>${tx("search.button", lang)}</span>
       </nav>
       <h1>${ti("search.title")}</h1>
       <form method="get" action="${L(`/wiki/${encodeURIComponent(user)}/_search`)}" role="search" class="search-form">
         <input type="search" name="q" value="${escapeHtml(query)}" placeholder="bronze, ritual, perspective…" autofocus />
-        <button class="btn btn-primary btn-sm" type="submit">Search</button>
+        <button class="btn btn-primary btn-sm" type="submit">${tx("search.button", lang)}</button>
       </form>
-      <p class="muted" style="font-size:.85rem;">${hits.length} result${hits.length === 1 ? "" : "s"}.</p>
+      <p class="muted" style="font-size:.85rem;">${tx("search.results", lang).replace("%n", String(hits.length))}</p>
       ${results}
     </div>
   </section>
@@ -2622,7 +2805,7 @@ export function renderQuests(opts: {
         <p class="muted">
           <span data-lang="en">${earned} of ${quests.length} earned · ${inProgress.length} in progress</span>
           <span data-lang="zh-CN">已获得 ${earned} / ${quests.length} · ${inProgress.length} 个进行中</span>
-          <span data-lang="zh-TW">已獲得 ${earned} / ${quests.length} · ${inProgress.length} 個進行中</span>
+          <span data-lang="zh-TW">已獲得 ${earned} / ${quests.length} · ${inProgress.length} 個進行中</span><span data-lang="es">${earned} de ${quests.length} ganadas · ${inProgress.length} en curso</span>
         </p>
       </header>
       ${earned ? `<h2 style="font-size:1.1rem;margin-top:1.5rem;">${ti("quests.earnedSection")} (${earned})</h2><div class="quest-grid">${quests.filter((q) => q.earnedAt).map(card).join("")}</div>` : ""}
@@ -2794,7 +2977,7 @@ export function renderKnowledgeGraph(opts: {
     .kg-tip small { color: var(--accent); font-size: .68rem; letter-spacing: .04em; text-transform: uppercase; }
   </style>
 
-  <script src="https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js" crossorigin="anonymous"></script>
+  <script src="/static/vendor/d3.min.js"></script>
   <script>
   (function () {
     var raw = ${dataJson};
@@ -2991,14 +3174,14 @@ export function renderKnowledgeGraph(opts: {
 
 export function renderTimeline(opts: {
   user: string;
-  points: Array<{ id: string; title: string; approx_year: number; primary_domain: string | null; child_summary: string | null }>;
+  points: Array<{ id: string; title: string; title_zh?: string | null; approx_year: number; primary_domain: string | null; child_summary: string | null }>;
 } & ChromeOpts): string {
   const { user, points } = opts;
   const lang: Lang = opts.lang ?? "en";
   const langPx = langPrefix(lang);
   const data = points.map((p) => ({
     id: p.id,
-    title: p.title,
+    title: (lang === "zh-CN" || lang === "zh-TW") && p.title_zh ? p.title_zh : p.title,
     year: p.approx_year,
     domain: (() => {
       const d = (p.primary_domain ?? "other").toLowerCase();
@@ -3039,7 +3222,7 @@ export function renderTimeline(opts: {
                   <div></div><div></div><div></div><div></div><div></div><div></div>
                 </div>
                 <svg class="tt-edges" id="tt-edges" aria-hidden="true"></svg>
-                <div class="tt-grid" id="tt-grid"></div>
+                <div class="tt-grid" id="tt-grid" data-convert-zh></div>
               </div>
             </div>
             <div id="tt-tip" class="tt-tip" hidden></div>`
@@ -3336,20 +3519,25 @@ export function renderTimeline(opts: {
     var tipEl = document.getElementById('tt-tip');
     if (!grid || !edgesSvg || !inner) return;
 
+    var NAMES = ${JSON.stringify(Object.fromEntries(
+      ["era.prehistoric", "era.ancient", "era.medieval", "era.renaissance", "era.industrial", "era.modern",
+       "domain.history", "domain.art", "domain.science", "domain.tech", "domain.culture", "domain.other"]
+        .map((k) => [k, tx(k, lang)]),
+    ))};
     var ERAS = [
-      { id: 'prehistoric', label: 'Prehistoric', latin: 'Praehistoria',  max: -3000 },
-      { id: 'ancient',     label: 'Ancient',     latin: 'Antiquitas',    max: 500 },
-      { id: 'medieval',    label: 'Medieval',    latin: 'Medium Aevum',  max: 1500 },
-      { id: 'renaissance', label: 'Renaissance', latin: 'Renascentia',   max: 1800 },
-      { id: 'industrial',  label: 'Industrial',  latin: 'Industria',     max: 1945 },
-      { id: 'modern',      label: 'Modern',      latin: 'Modernus',      max: Infinity },
+      { id: 'prehistoric', label: NAMES['era.prehistoric'], latin: 'Praehistoria',  max: -3000 },
+      { id: 'ancient',     label: NAMES['era.ancient'],     latin: 'Antiquitas',    max: 500 },
+      { id: 'medieval',    label: NAMES['era.medieval'],    latin: 'Medium Aevum',  max: 1500 },
+      { id: 'renaissance', label: NAMES['era.renaissance'], latin: 'Renascentia',   max: 1800 },
+      { id: 'industrial',  label: NAMES['era.industrial'],  latin: 'Industria',     max: 1945 },
+      { id: 'modern',      label: NAMES['era.modern'],      latin: 'Modernus',      max: Infinity },
     ];
     var DOMAINS = [
-      { id: 'history', label: 'History',    icon: '🏺' },
-      { id: 'art',     label: 'Art',        icon: '🎨' },
-      { id: 'science', label: 'Science',    icon: '🦖' },
-      { id: 'tech',    label: 'Technology', icon: '⚙️' },
-      { id: 'culture', label: 'Culture',    icon: '🌍' },
+      { id: 'history', label: NAMES['domain.history'],    icon: '🏺' },
+      { id: 'art', label: NAMES['domain.art'],        icon: '🎨' },
+      { id: 'science', label: NAMES['domain.science'],    icon: '🦖' },
+      { id: 'tech', label: NAMES['domain.tech'], icon: '⚙️' },
+      { id: 'culture', label: NAMES['domain.culture'],    icon: '🌍' },
     ];
 
     function eraIndex(y) {
@@ -3539,13 +3727,13 @@ export function renderTimeline(opts: {
 
 export function renderMap(opts: {
   user: string;
-  points: Array<{ id: string; title: string; lat: number; lon: number; primary_domain: string | null; child_summary: string | null }>;
+  points: Array<{ id: string; title: string; title_zh?: string | null; lat: number; lon: number; primary_domain: string | null; child_summary: string | null }>;
 } & ChromeOpts): string {
   const { user, points } = opts;
   const lang: Lang = opts.lang ?? "en";
   const langPx = langPrefix(lang);
   const ptJson = JSON.stringify(points.map((p) => ({
-    id: p.id, title: p.title, lat: p.lat, lon: p.lon,
+    id: p.id, title: (lang === "zh-CN" || lang === "zh-TW") && p.title_zh ? p.title_zh : p.title, lat: p.lat, lon: p.lon,
     domain: p.primary_domain ?? "",
     summary: p.child_summary ?? "",
   })));
@@ -3560,8 +3748,8 @@ export function renderMap(opts: {
       }
     </div>
   </section>
-  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="anonymous" />
-  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin="anonymous"></script>
+  <link rel="stylesheet" href="/static/vendor/leaflet/leaflet.css" />
+  <script src="/static/vendor/leaflet/leaflet.js"></script>
   <script>
     (function () {
       var pts = ${ptJson};
@@ -3662,11 +3850,10 @@ export function renderWikiNotFound(opts: { user: string; path: string } & Chrome
   const body = `
   <section class="error-screen">
     <div class="container error-inner">
-      <p class="eyebrow">Wiki</p>
-      <h1>This page hasn't been written yet.</h1>
-      <p class="muted">No page at <code>${escapeHtml(path)}</code> for user <code>${escapeHtml(user)}</code>.</p>
-      <p>Try the <a href="${L(`/wiki/${encodeURIComponent(user)}/index`)}">wiki index</a>, or capture more exhibits to grow this section.</p>
+      <h1>${tx("wiki.notFoundTitle", lang)}</h1>
+      <p class="muted"><code>${escapeHtml(path)}</code></p>
+      <p><a class="btn btn-primary" href="${L(`/wiki/${encodeURIComponent(user)}/index`)}">${tx("wiki.backToIndex", lang)}</a></p>
     </div>
   </section>`;
-  return layout({ title: "Wiki page not found — MuseIQ", body, currentUser: opts.currentUser ?? opts.user, isSignedIn: opts.isSignedIn, lang: opts.lang });
+  return layout({ title: `${tx("wiki.notFoundTitle", lang)} — MuseIQ`, body, currentUser: opts.currentUser ?? opts.user, isSignedIn: opts.isSignedIn, lang: opts.lang });
 }

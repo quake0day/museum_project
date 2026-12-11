@@ -1,31 +1,45 @@
-// Tri-lingual i18n: English / Simplified Chinese / Traditional Chinese.
+// i18n: English / Simplified Chinese / Traditional Chinese / Spanish.
 //
-// `t(key)` emits paired <span data-lang="..."> spans for all three languages
-// at once. The CSS rule keyed off `<html lang>` hides whichever doesn't
-// match. `tx(key, lang)` picks one (used for attributes, page titles).
+// `t(key)` emits one <span data-lang="..."> per language; `localizeHtml()`
+// (called by the page layout) then drops the ones that don't match the
+// request's language, with a CSS rule keyed off `<html lang>` as a second
+// line of defence. `tx(key, lang)` picks one string (attributes, titles).
 //
-// Content rendered server-side from user/AI text is tagged with the simpler
-// `data-lang="en"|"zh"`; ZH content is shown under both Chinese variants
-// because the language detector can't reliably distinguish CN vs TW.
+// Content rendered from user/AI text is tagged with the simpler
+// `data-lang="en"|"zh"`: ZH content shows under both Chinese variants, EN
+// content also shows under Spanish (there is no Spanish wiki content yet).
+//
+// Spanish strings live in i18n.es.ts; a key without one falls back to English.
 
-export type Lang = "en" | "zh-CN" | "zh-TW";
-export const SUPPORTED: Lang[] = ["en", "zh-CN", "zh-TW"];
+import { ES } from "./i18n.es";
+
+export type Lang = "en" | "zh-CN" | "zh-TW" | "es";
+export const SUPPORTED: Lang[] = ["en", "zh-CN", "zh-TW", "es"];
 export const DEFAULT_LANG: Lang = "en";
 
-// Cycle order for the header toggle: EN → 简 → 繁 → EN.
-export const NEXT_LANG: Record<Lang, Lang> = {
-  "en": "zh-CN",
-  "zh-CN": "zh-TW",
-  "zh-TW": "en",
+// Native names, in the order the language menu lists them.
+export const LANG_NAMES: Record<Lang, string> = {
+  "en": "English",
+  "zh-CN": "简体中文",
+  "zh-TW": "繁體中文",
+  "es": "Español",
 };
 
-// URL prefix for each lang. EN has no prefix (/), CN uses /cn, TW uses /tw.
-// Used both for routing (middleware strips the prefix and sets lang) and
-// for emitting internal links so they preserve the active language.
+// URL segment that selects each language. Visiting /en|/cn|/tw|/es/... sets
+// the language cookie; the language menu links to these.
+export const LANG_SEGMENT: Record<Lang, string> = {
+  "en": "en", "zh-CN": "cn", "zh-TW": "tw", "es": "es",
+};
+export const SEGMENT_LANG: Record<string, Lang> = {
+  en: "en", cn: "zh-CN", tw: "zh-TW", es: "es",
+};
+const PREFIX_RE = /^\/(cn|tw|en|es)(\/|$)/;
+
+// Prefix carried by ordinary internal links. English is the unprefixed
+// canonical form; the other languages keep their segment so a shared link
+// opens in the language it was shared in.
 export function langPrefix(lang: Lang): string {
-  if (lang === "zh-CN") return "/cn";
-  if (lang === "zh-TW") return "/tw";
-  return "";
+  return lang === "en" ? "" : "/" + LANG_SEGMENT[lang];
 }
 
 // Build an internal link path that carries the active language. `path` must
@@ -34,14 +48,272 @@ export function langPrefix(lang: Lang): string {
 //   linkPath("zh-CN", "/wiki/chen/index") → "/cn/wiki/chen/index"
 export function linkPath(lang: Lang, path: string): string {
   if (!path.startsWith("/")) path = "/" + path;
-  // Don't double-prefix if path already starts with /cn/tw/en
-  if (/^\/(cn|tw|en)(\/|$)/.test(path)) return path;
+  // Don't double-prefix if path already carries a language segment
+  if (PREFIX_RE.test(path)) return path;
   return langPrefix(lang) + path;
+}
+
+// Pick the best supported language for an Accept-Language header. Used only
+// when the visitor has not chosen a language yet (no cookie).
+export function negotiateLang(header: string | null | undefined): Lang {
+  if (!header) return DEFAULT_LANG;
+  const ranked = header
+    .split(",")
+    .map((part, i) => {
+      const [tag, ...params] = part.trim().split(";");
+      const q = params.map((p) => p.trim()).find((p) => p.startsWith("q="));
+      const weight = q ? parseFloat(q.slice(2)) : 1;
+      return { tag: tag.trim().toLowerCase(), weight: Number.isFinite(weight) ? weight : 0, i };
+    })
+    .filter((x) => x.tag && x.weight > 0)
+    .sort((a, b) => b.weight - a.weight || a.i - b.i);
+  for (const { tag } of ranked) {
+    if (tag === "zh" || tag.startsWith("zh-")) {
+      return /^zh-(tw|hk|mo|hant)/.test(tag) ? "zh-TW" : "zh-CN";
+    }
+    if (tag === "es" || tag.startsWith("es-")) return "es";
+    if (tag === "en" || tag.startsWith("en-")) return "en";
+  }
+  return DEFAULT_LANG;
 }
 
 type Entry = { en: string; "zh-CN": string; "zh-TW": string };
 
 const TABLE: Record<string, Entry> = {
+  // ── v1.2 additions: Wikipedia/Wikidata card, remaining UI strings ──
+  "captures.noMatches": { en: "No captures match",
+      "zh-CN": "没有匹配的拍摄",
+      "zh-TW": "沒有符合的拍攝" },
+  "captures.noMatchesHint": { en: "Try a different word.",
+      "zh-CN": "换个词试试。",
+      "zh-TW": "換個詞試試。" },
+  "wiki.linksIn": { en: "pages link here",
+      "zh-CN": "个页面链接到这里",
+      "zh-TW": "個頁面連結到這裡" },
+  "wiki.pages": { en: "pages",
+      "zh-CN": "个页面",
+      "zh-TW": "個頁面" },
+  "wiki.notFoundTitle": { en: "This page doesn't exist yet",
+      "zh-CN": "这个页面还不存在",
+      "zh-TW": "這個頁面還不存在" },
+  "wiki.backToIndex": { en: "← Back to the index",
+      "zh-CN": "← 回到目录",
+      "zh-TW": "← 回到目錄" },
+  "source.title": { en: "What Wikipedia says",
+      "zh-CN": "维基百科怎么说",
+      "zh-TW": "維基百科怎麼說" },
+  "source.readMore": { en: "Read the full article",
+      "zh-CN": "阅读完整条目",
+      "zh-TW": "閱讀完整條目" },
+  "source.attribution": { en: "Text from Wikipedia, licensed CC BY-SA 4.0. Facts from Wikidata (CC0).",
+      "zh-CN": "文字来自维基百科，采用 CC BY-SA 4.0 许可。数据来自 Wikidata（CC0）。",
+      "zh-TW": "文字來自維基百科，採用 CC BY-SA 4.0 授權。資料來自 Wikidata（CC0）。" },
+  "source.factsOnly": { en: "Facts from Wikidata (CC0).",
+      "zh-CN": "数据来自 Wikidata（CC0）。",
+      "zh-TW": "資料來自 Wikidata（CC0）。" },
+  "source.facts": { en: "Quick facts",
+      "zh-CN": "速览",
+      "zh-TW": "速覽" },
+  "source.fact.creator": { en: "Made by",
+      "zh-CN": "作者",
+      "zh-TW": "作者" },
+  "source.fact.inception": { en: "When",
+      "zh-CN": "时间",
+      "zh-TW": "時間" },
+  "source.fact.born": { en: "Born",
+      "zh-CN": "出生",
+      "zh-TW": "出生" },
+  "source.fact.birthplace": { en: "Born in",
+      "zh-CN": "出生地",
+      "zh-TW": "出生地" },
+  "source.fact.died": { en: "Died",
+      "zh-CN": "去世",
+      "zh-TW": "去世" },
+  "source.fact.start": { en: "Began",
+      "zh-CN": "开始",
+      "zh-TW": "開始" },
+  "source.fact.end": { en: "Ended",
+      "zh-CN": "结束",
+      "zh-TW": "結束" },
+  "source.fact.material": { en: "Made of",
+      "zh-CN": "材质",
+      "zh-TW": "材質" },
+  "source.fact.inventory": { en: "Museum number",
+      "zh-CN": "馆藏编号",
+      "zh-TW": "館藏編號" },
+  "source.fact.collection": { en: "Collection",
+      "zh-CN": "收藏于",
+      "zh-TW": "收藏於" },
+  "source.fact.location": { en: "Where it is",
+      "zh-CN": "所在位置",
+      "zh-TW": "所在位置" },
+  "source.fact.genre": { en: "Type of art",
+      "zh-CN": "类型",
+      "zh-TW": "類型" },
+  "source.fact.movement": { en: "Art movement",
+      "zh-CN": "艺术流派",
+      "zh-TW": "藝術流派" },
+  "source.fact.occupation": { en: "Known as",
+      "zh-CN": "身份",
+      "zh-TW": "身分" },
+  "source.fact.citizenship": { en: "From",
+      "zh-CN": "国籍",
+      "zh-TW": "國籍" },
+  "source.fact.country": { en: "Country",
+      "zh-CN": "国家",
+      "zh-TW": "國家" },
+  "source.fact.instance": { en: "What it is",
+      "zh-CN": "类别",
+      "zh-TW": "類別" },
+  "source.verified": { en: "Linked to Wikidata",
+      "zh-CN": "已关联 Wikidata",
+      "zh-TW": "已連結 Wikidata" },
+  "source.alsoKnown": { en: "Also called",
+      "zh-CN": "又叫",
+      "zh-TW": "又叫" },
+  "source.sameItem": { en: "Other pages about this",
+      "zh-CN": "关于它的其他页面",
+      "zh-TW": "關於它的其他頁面" },
+  "source.inEnglish": { en: "From the English Wikipedia",
+      "zh-CN": "来自英文维基百科",
+      "zh-TW": "來自英文維基百科" },
+  "era.prehistoric": { en: "Prehistory",
+      "zh-CN": "史前",
+      "zh-TW": "史前" },
+  "era.ancient": { en: "Ancient world",
+      "zh-CN": "古代",
+      "zh-TW": "古代" },
+  "era.medieval": { en: "Middle Ages",
+      "zh-CN": "中世纪",
+      "zh-TW": "中世紀" },
+  "era.earlyModern": { en: "Early modern",
+      "zh-CN": "近代早期",
+      "zh-TW": "近代早期" },
+  "era.modern": { en: "Modern",
+      "zh-CN": "近现代",
+      "zh-TW": "近現代" },
+  "era.contemporary": { en: "Today",
+      "zh-CN": "当代",
+      "zh-TW": "當代" },
+  "quests.summary": { en: "%a of %b earned · %c in progress",
+      "zh-CN": "已获得 %a/%b · %c 个进行中",
+      "zh-TW": "已獲得 %a/%b · %c 個進行中" },
+  "enc.ownerTitle": { en: "%s's encyclopedia",
+      "zh-CN": "%s 的百科",
+      "zh-TW": "%s 的百科" },
+  "kindLabel.museum": { en: "Museums",
+      "zh-CN": "博物馆",
+      "zh-TW": "博物館" },
+  "search.button": { en: "Search",
+      "zh-CN": "搜索",
+      "zh-TW": "搜尋" },
+  "error.title": { en: "Something went wrong",
+      "zh-CN": "出了点问题",
+      "zh-TW": "出了點問題" },
+  "error.notFound": { en: "We couldn't find that page.",
+      "zh-CN": "找不到这个页面。",
+      "zh-TW": "找不到這個頁面。" },
+  "error.backHome": { en: "Back to home",
+      "zh-CN": "回到首页",
+      "zh-TW": "回到首頁" },
+  "era.renaissance": { en: "Renaissance",
+      "zh-CN": "文艺复兴",
+      "zh-TW": "文藝復興" },
+  "era.industrial": { en: "Industrial age",
+      "zh-CN": "工业时代",
+      "zh-TW": "工業時代" },
+  // ── v1.2 additions: mandatory PIN, privacy, navigation ──
+  "home.greeting.hello": { en: "Hello",
+      "zh-CN": "你好",
+      "zh-TW": "你好" },
+  "theme.toggle": { en: "Switch between light and dark",
+      "zh-CN": "切换浅色／深色",
+      "zh-TW": "切換淺色／深色" },
+  "lightbox.close": { en: "Close",
+      "zh-CN": "关闭",
+      "zh-TW": "關閉" },
+  "lightbox.viewer": { en: "Image viewer",
+      "zh-CN": "图片查看器",
+      "zh-TW": "圖片檢視器" },
+  "wiki.openWikiPage": { en: "Open wiki page →",
+      "zh-CN": "打开百科页面 →",
+      "zh-TW": "打開百科頁面 →" },
+  "login.setupTitle": { en: "Create your PIN",
+      "zh-CN": "设一个密码",
+      "zh-TW": "設一個密碼" },
+  "login.setupSubtitle": { en: "This name is free. Pick a 6-digit PIN — you'll type it every time you sign in, so choose one you can remember.",
+      "zh-CN": "这个名字还没有人用。选 6 个数字当密码，以后每次登录都要输入，记得选一个好记的。",
+      "zh-TW": "這個名字還沒有人用。選 6 個數字當密碼，以後每次登入都要輸入，記得選一個好記的。" },
+  "login.newPin": { en: "Choose a 6-digit PIN",
+      "zh-CN": "选一个 6 位数字密码",
+      "zh-TW": "選一個 6 位數字密碼" },
+  "login.confirmPin": { en: "Type it again",
+      "zh-CN": "再输入一次",
+      "zh-TW": "再輸入一次" },
+  "login.emailOptional": { en: "A grown-up's email (optional)",
+      "zh-CN": "家长邮箱（可不填）",
+      "zh-TW": "家長信箱（可不填）" },
+  "login.emailHelp": { en: "Only used to reset the PIN if it's forgotten.",
+      "zh-CN": "只在忘记密码时用来重设。",
+      "zh-TW": "只在忘記密碼時用來重設。" },
+  "login.submitSetup": { en: "Create my space →",
+      "zh-CN": "创建我的空间 →",
+      "zh-TW": "建立我的空間 →" },
+  "login.reserved": { en: "That name is taken by MuseIQ itself. Please pick another.",
+      "zh-CN": "这个名字是系统保留的，请换一个。",
+      "zh-TW": "這個名字是系統保留的，請換一個。" },
+  "login.pinMismatch": { en: "The two PINs don't match. Try again.",
+      "zh-CN": "两次输入的密码不一样，请再试一次。",
+      "zh-TW": "兩次輸入的密碼不一樣，請再試一次。" },
+  "login.badPin": { en: "A PIN is exactly 6 digits.",
+      "zh-CN": "密码必须是 6 位数字。",
+      "zh-TW": "密碼必須是 6 位數字。" },
+  "login.nameTaken": { en: "Someone just set a PIN for that name. Enter it to sign in, or use a different name.",
+      "zh-CN": "这个名字刚刚被设了密码。请输入密码登录，或者换一个名字。",
+      "zh-TW": "這個名字剛剛被設了密碼。請輸入密碼登入，或者換一個名字。" },
+  "login.tooMany": { en: "Too many tries. Please wait a little and try again.",
+      "zh-CN": "尝试次数太多了，请稍等一会儿再试。",
+      "zh-TW": "嘗試次數太多了，請稍等一會兒再試。" },
+  "security.pinOnly.title": { en: "PIN is active",
+      "zh-CN": "已启用登录密码",
+      "zh-TW": "已啟用登入密碼" },
+  "security.pinOnly.subtitle": { en: "Add a grown-up's email so the PIN can be reset if it's ever forgotten.",
+      "zh-CN": "加一个家长邮箱，忘记密码时可以用它重设。",
+      "zh-TW": "加一個家長信箱，忘記密碼時可以用它重設。" },
+  "security.visibility.title": { en: "Who can see my wiki",
+      "zh-CN": "谁能看我的百科",
+      "zh-TW": "誰能看我的百科" },
+  "security.visibility.private": { en: "Only you. Other people who open the link are asked to sign in.",
+      "zh-CN": "只有你自己。别人打开链接会被要求登录。",
+      "zh-TW": "只有你自己。別人打開連結會被要求登入。" },
+  "security.visibility.public": { en: "Anyone who has the link can read it (they can't change anything).",
+      "zh-CN": "拿到链接的人都能看（但不能修改）。",
+      "zh-TW": "拿到連結的人都能看（但不能修改）。" },
+  "security.visibility.makePublic": { en: "Let anyone with the link read it",
+      "zh-CN": "让拿到链接的人都能看",
+      "zh-TW": "讓拿到連結的人都能看" },
+  "security.visibility.makePrivate": { en: "Make it private again",
+      "zh-CN": "改回只有自己能看",
+      "zh-TW": "改回只有自己能看" },
+  "security.flash.nowPublic": { en: "Your wiki can now be read by anyone with the link.",
+      "zh-CN": "现在拿到链接的人都能看你的百科了。",
+      "zh-TW": "現在拿到連結的人都能看你的百科了。" },
+  "security.flash.nowPrivate": { en: "Your wiki is private again.",
+      "zh-CN": "你的百科已改回只有自己能看。",
+      "zh-TW": "你的百科已改回只有自己能看。" },
+  "nav.explore": { en: "Explore",
+      "zh-CN": "探索",
+      "zh-TW": "探索" },
+  "nav.more": { en: "More",
+      "zh-CN": "更多",
+      "zh-TW": "更多" },
+  "home.demoBanner": { en: "You're looking at the demo wiki. Sign in to start your own.",
+      "zh-CN": "你现在看到的是示例百科。登录后就能开始建立自己的。",
+      "zh-TW": "你現在看到的是示範百科。登入後就能開始建立自己的。" },
+  "home.demoCta": { en: "Start mine →",
+      "zh-CN": "开始我的 →",
+      "zh-TW": "開始我的 →" },
+
   // ── nav ──
   "nav.home":         { en: "Home",        "zh-CN": "首页",     "zh-TW": "首頁" },
   "nav.wiki":         { en: "My Wiki",     "zh-CN": "我的百科", "zh-TW": "我的百科" },
@@ -137,24 +409,24 @@ const TABLE: Record<string, Entry> = {
   // ── login ──
   "login.eyebrow":           { en: "Welcome to MuseIQ", "zh-CN": "欢迎来到 MuseIQ", "zh-TW": "歡迎來到 MuseIQ" },
   "login.title":             { en: "Who are you?",    "zh-CN": "你是谁?",   "zh-TW": "你是誰?" },
-  "login.subtitle":          { en: "Type your name to enter your personal museum wiki. No password needed — your name is your space.",
-                               "zh-CN": "输入名字进入你自己的博物馆百科。不用密码 — 名字就是你的空间。",
-                               "zh-TW": "輸入名字進入你自己的博物館百科。不用密碼 — 名字就是你的空間。" },
+  "login.subtitle": { en: "Type your name to open your own museum wiki. New here? You'll pick a 6-digit PIN next.",
+      "zh-CN": "输入名字，进入你自己的博物馆百科。第一次来？下一步会让你设一个 6 位数字密码。",
+      "zh-TW": "輸入名字，進入你自己的博物館百科。第一次來？下一步會讓你設一個 6 位數字密碼。" },
   "login.label":             { en: "Your name",       "zh-CN": "你的名字",   "zh-TW": "你的名字" },
   "login.placeholder":       { en: "e.g. Chen",       "zh-CN": "例如 陈",    "zh-TW": "例如 陳" },
   "login.submit":            { en: "Enter →",         "zh-CN": "进入 →",    "zh-TW": "進入 →" },
-  "login.hint":              { en: "Names are case-insensitive and converted to a slug. \"Si Chen\" and \"Chen\" are different spaces; \"Chen\" and \"chen\" are the same.",
-                               "zh-CN": "名字不区分大小写,会转成 slug。「Si Chen」和「Chen」是不同的空间;「Chen」和「chen」是同一个。",
-                               "zh-TW": "名字不分大小寫,會轉成 slug。「Si Chen」和「Chen」是不同的空間;「Chen」和「chen」是同一個。" },
-  "login.error":             { en: "Use letters, numbers, or hyphens (1–32 characters).",
-                               "zh-CN": "请使用字母、数字或连字符(1–32 个字符)。",
-                               "zh-TW": "請使用字母、數字或連字號(1–32 個字元)。" },
+  "login.hint": { en: "Capital letters don't matter: \"Chen\" and \"chen\" are the same person. \"Si Chen\" is someone else.",
+      "zh-CN": "大小写没有区别：「Chen」和「chen」是同一个人，「Si Chen」是另一个人。中文名字也可以。",
+      "zh-TW": "大小寫沒有區別：「Chen」和「chen」是同一個人，「Si Chen」是另一個人。中文名字也可以。" },
+  "login.error": { en: "Please type a name with 1–32 letters or numbers.",
+      "zh-CN": "请输入 1–32 个字的名字（文字或数字）。",
+      "zh-TW": "請輸入 1–32 個字的名字（文字或數字）。" },
 
   // ── login: 2-step PIN ──
   "login.pinTitle":          { en: "Enter your PIN",  "zh-CN": "输入登录密码", "zh-TW": "輸入登入密碼" },
-  "login.pinSubtitle":       { en: "This account is protected by a 6-digit PIN.",
-                               "zh-CN": "这个账户设了 6 位登录密码。",
-                               "zh-TW": "這個帳戶設了 6 位登入密碼。" },
+  "login.pinSubtitle": { en: "Type the 6-digit PIN for this name.",
+      "zh-CN": "请输入这个名字的 6 位数字密码。",
+      "zh-TW": "請輸入這個名字的 6 位數字密碼。" },
   "login.pinLabel":          { en: "6-digit PIN",      "zh-CN": "6 位密码",   "zh-TW": "6 位密碼" },
   "login.signingInAs":       { en: "Signing in as",    "zh-CN": "登录身份",   "zh-TW": "登入身份" },
   "login.switchUser":        { en: "Use a different name", "zh-CN": "换个名字登录", "zh-TW": "換個名字登入" },
@@ -170,9 +442,9 @@ const TABLE: Record<string, Entry> = {
   // ── /me/security ──
   "security.eyebrow":        { en: "Account security", "zh-CN": "账户安全",   "zh-TW": "帳戶安全" },
   "security.title":          { en: "Sign-in protection", "zh-CN": "登录保护", "zh-TW": "登入保護" },
-  "security.subtitle":       { en: "Add an optional 6-digit PIN so only you can sign in as %s.",
-                               "zh-CN": "为账户 %s 添加 6 位登录密码,这样只有你能登录。",
-                               "zh-TW": "為帳戶 %s 添加 6 位登入密碼,這樣只有你能登入。" },
+  "security.subtitle": { en: "Your 6-digit PIN keeps %s's space yours.",
+      "zh-CN": "6 位数字密码保证只有你能进入 %s 的空间。",
+      "zh-TW": "6 位數字密碼保證只有你能進入 %s 的空間。" },
   "security.setup.title":    { en: "Enable PIN protection",
                                "zh-CN": "启用密码保护",
                                "zh-TW": "啟用密碼保護" },
@@ -411,11 +683,15 @@ const TABLE: Record<string, Entry> = {
 
   // ── lang toggle button label (shows the NEXT lang to switch into) ──
   "lang.toggleNext":         { en: "简",              "zh-CN": "繁",         "zh-TW": "EN" },
-  "lang.toggleAria":         { en: "Switch language","zh-CN": "切换语言",   "zh-TW": "切換語言" },
+  "lang.toggleAria": { en: "Language",
+      "zh-CN": "语言",
+      "zh-TW": "語言" },
 
   // ── chrome ──
   "a11y.skipToContent":      { en: "Skip to content","zh-CN": "跳到内容",   "zh-TW": "跳到內容" },
-  "brand.subtitle":          { en: "Museum Interaction Platform", "zh-CN": "博物馆互动平台", "zh-TW": "博物館互動平台" },
+  "brand.subtitle": { en: "Your museum, remembered",
+      "zh-CN": "把博物馆带回家",
+      "zh-TW": "把博物館帶回家" },
   "footer.edgeRendered":     { en: "Edge-rendered on Cloudflare Workers",
                                "zh-CN": "由 Cloudflare Workers 在边缘渲染",
                                "zh-TW": "由 Cloudflare Workers 在邊緣渲染" },
@@ -503,22 +779,48 @@ const TABLE: Record<string, Entry> = {
                                           "zh-TW": "在你的百科裡收集 10 個不同的概念頁面。" },
 };
 
-// Render a key as bilingual spans. The CSS rule defined alongside the
-// design tokens hides whichever doesn't match `<html lang>`.
+// Render a key in every language, one span each. localizeHtml() keeps the
+// span for the request's language.
 export function t(key: string): string {
   const e = TABLE[key];
   if (!e) return esc(key);
   return `<span data-lang="en">${esc(e.en)}</span>` +
          `<span data-lang="zh-CN">${esc(e["zh-CN"])}</span>` +
-         `<span data-lang="zh-TW">${esc(e["zh-TW"])}</span>`;
+         `<span data-lang="zh-TW">${esc(e["zh-TW"])}</span>` +
+         `<span data-lang="es">${esc(ES[key] ?? e.en)}</span>`;
 }
 
 // Pick a single language for a key. Used in attributes (title, aria-label,
-// page <title>) where dual-render won't display sensibly.
+// page <title>) where a span per language won't display sensibly.
 export function tx(key: string, lang: Lang): string {
   const e = TABLE[key];
   if (!e) return key;
+  if (lang === "es") return ES[key] ?? e.en;
   return e[lang];
+}
+
+// Which data-lang values are invisible under each language. "zh" and "en"
+// are the content tags; Spanish shows English content.
+const HIDDEN: Record<Lang, string[]> = {
+  "en":    ["zh", "zh-CN", "zh-TW", "es"],
+  "zh-CN": ["en", "zh-TW", "es"],
+  "zh-TW": ["en", "zh-CN", "es"],
+  "es":    ["zh", "zh-CN", "zh-TW"],
+};
+
+// Under Spanish, an English UI span is redundant exactly when its Spanish
+// twin sits right behind it (that is how t() emits them); English *content*
+// has no twin and stays.
+const EN_THEN_ES = /<span data-lang="en">[^<]*<\/span>(?=\s*(?:<span data-lang="zh-(?:CN|TW)">[^<]*<\/span>\s*)*<span data-lang="es">)/g;
+const TEXT_SPAN = /<span data-lang="([A-Za-z-]+)">([^<]*)<\/span>/g;
+
+/** Drop the text spans a visitor reading in `lang` would never see, so a
+ *  page ships one language instead of four. Only plain-text spans are
+ *  touched; anything richer is left to the CSS rule. */
+export function localizeHtml(html: string, lang: Lang): string {
+  const hidden = new Set(HIDDEN[lang]);
+  const out = lang === "es" ? html.replace(EN_THEN_ES, "") : html;
+  return out.replace(TEXT_SPAN, (m, tag: string) => (hidden.has(tag) ? "" : m));
 }
 
 function esc(s: string): string {
