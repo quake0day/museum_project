@@ -33,8 +33,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function getJson<T>(env: WikimediaEnv, url: string, opts: { headers?: Record<string, string>; timeoutMs?: number } = {}): Promise<T> {
   const ua = env.WIKIMEDIA_USER_AGENT || DEFAULT_UA;
-  // Wikimedia throttles bursts with 429 + a short Retry-After (and answers
-  // 503 under replication lag, see maxlag). Wait as told, a few times.
+  // Wikimedia throttles bursts with 429 + a short Retry-After, and answers
+  // 503 when overloaded. Wait as told, a few times.
   for (let attempt = 0; ; attempt++) {
     let res: Response;
     try {
@@ -45,7 +45,19 @@ async function getJson<T>(env: WikimediaEnv, url: string, opts: { headers?: Reco
     } catch (e) {
       throw new WikimediaError(`request failed: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (res.ok) return (await res.json()) as T;
+    if (res.ok) {
+      const body = (await res.json()) as T;
+      // The action API reports its own failures (lagged servers, rate
+      // limits, bad parameters) with HTTP 200 and an `error` object. That
+      // must never be read as "no results": a page would be recorded as
+      // having no match when the question was never answered.
+      const apiError = (body as { error?: { code?: unknown; info?: unknown } } | null)?.error;
+      if (apiError && typeof apiError === "object" && typeof apiError.code === "string") {
+        const busy = apiError.code === "maxlag" || apiError.code === "ratelimited";
+        throw new WikimediaError(`API error ${apiError.code} from ${new URL(url).host}`, busy ? 429 : 502);
+      }
+      return body;
+    }
     await res.body?.cancel();       // the error body is never useful here
     const retryAfter = Number(res.headers.get("retry-after"));
     if ((res.status === 429 || res.status === 503) && attempt < 3 && Number.isFinite(retryAfter) && retryAfter <= 5) {
@@ -70,7 +82,6 @@ export async function searchEntities(env: WikimediaEnv, query: string, language:
     type: "item",
     limit: String(limit),
     format: "json",
-    maxlag: "5",
   }).toString();
   const d = await getJson<{ search?: Array<{ id: string; label?: string; description?: string; match?: { type?: string; text?: string } }> }>(env, u.toString());
   return (d.search ?? []).map((s) => ({ id: s.id, label: s.label, description: s.description, matchType: s.match?.type, matchText: s.match?.text }));
@@ -90,7 +101,6 @@ export async function searchItems(env: WikimediaEnv, srsearch: string, limit = 2
     srlimit: String(Math.min(50, limit)),
     srprop: "",
     format: "json",
-    maxlag: "5",
   }).toString();
   const d = await getJson<{ query?: { search?: Array<{ title: string }> } }>(env, u.toString(), { timeoutMs: 15_000 });
   return (d.query?.search ?? []).map((h) => h.title).filter((t) => QID_RE.test(t));
@@ -121,7 +131,6 @@ export async function getEntities(env: WikimediaEnv, ids: string[], full: boolea
       languages: LABEL_LANGS,
       sitefilter: "enwiki|zhwiki|eswiki",
       format: "json",
-      maxlag: "5",
     }).toString();
     const d = await getJson<{ entities?: Record<string, RawEntity> }>(env, u.toString(), { timeoutMs: 15_000 });
     for (const [id, e] of Object.entries(d.entities ?? {})) {
@@ -203,7 +212,6 @@ export async function fetchExtracts(
       titles: chunk.join("|"),
       format: "json",
       formatversion: "2",
-      maxlag: "5",
     };
     if (v) params.variant = v;
     u.search = new URLSearchParams(params).toString();
